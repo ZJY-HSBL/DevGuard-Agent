@@ -23,6 +23,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.events import EventBus
+from app.agent.resume_policy import checkpoint_action
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.db.session import get_session_factory
@@ -45,7 +46,7 @@ _TRANSITIONS: dict[str, set[str]] = {
     "failed": set(),
     "cancelled": set(),
     "budget_exceeded": set(),
-    "interrupted": set(),
+    "interrupted": {"queued"},
 }
 
 _TERMINAL = {"completed", "completed_with_caveats", "failed", "cancelled", "budget_exceeded", "interrupted"}
@@ -72,21 +73,49 @@ class TaskManager:
         self._sem = asyncio.Semaphore(max(1, settings.max_concurrent_tasks))
         self._tasks: dict[str, asyncio.Task] = {}
         self._cancel_flags: set[str] = set()
-        self._pause_events: dict[str, asyncio.Event] = {}
+        self._stopping = False
 
     def _factory(self) -> async_sessionmaker[AsyncSession]:
         return self._session_factory or get_session_factory()
 
-    async def submit(self, task_id: str) -> None:
+    async def submit(self, task_id: str, *, resume: bool = False) -> None:
         """Schedule a task to run in the background; returns immediately."""
         if task_id in self._tasks:
             return
-        bg = asyncio.create_task(self._run(task_id), name=f"task-{task_id}")
+        bg = asyncio.create_task(self._run(task_id, resume=resume), name=f"task-{task_id}")
         self._tasks[task_id] = bg
         bg.add_done_callback(lambda _: self._tasks.pop(task_id, None))
         logger.info("task_queued", task_id=task_id)
 
-    async def _run(self, task_id: str) -> None:
+    async def resume(self, task_id: str) -> None:
+        """Explicitly claim an interrupted task after validating its checkpoint."""
+        if not self.settings.checkpoint_persistent or task_id in self._tasks:
+            raise ValueError("Persistent checkpoint required and task must not be active")
+        async with self._factory()() as session:
+            task = await session.get(Task, task_id)
+            if task is None or task.status != "interrupted":
+                raise ValueError("Only interrupted tasks may be resumed")
+            svc = TaskService(self.settings)
+            repo = await svc.repository_service.get(session, task.repository_id)
+            if repo is None or repo.default_commit != task.base_commit:
+                raise ValueError("Pinned repository version unavailable")
+            agent = svc._get_agent()
+            try:
+                snapshot = await agent.asnapshot(task.thread_id)
+                checkpoint_action(snapshot, task_id=task.id, base_commit=task.base_commit,
+                                  repo_path=repo.workspace_path, goal=task.user_goal,
+                                  mode="mock" if self.settings.is_mock_mode else "real")
+            finally:
+                await agent.aclose()
+            claimed = await session.execute(update(Task).where(
+                Task.id == task_id, Task.status == "interrupted"
+            ).values(status="queued", finished_at=None, error_info=None))
+            if getattr(claimed, "rowcount", 0) != 1:
+                raise ValueError("Task state changed")
+            await session.commit()
+        await self.submit(task_id, resume=True)
+
+    async def _run(self, task_id: str, *, resume: bool = False) -> None:
         async with self._sem:
             factory = self._factory()
             async with factory() as session:
@@ -97,10 +126,13 @@ class TaskManager:
                     return
                 # created -> queued -> running. Commit each durable state so a
                 # fresh session (GET /tasks, cancel, restart) observes it.
-                if can_transition(task.status, "queued"):
+                if not resume and task.status == "created":
                     task.status = "queued"
                     await session.commit()
-                await self.event_bus.publish(task_id, "task_queued", status="queued")
+                if task.status != "queued":
+                    return
+                await self.event_bus.publish(task_id, "task_queued", status="queued",
+                                             payload={"resume": resume})
                 if task_id in self._cancel_flags:
                     await self._finalize_cancelled(session, task)
                     return
@@ -110,12 +142,20 @@ class TaskManager:
                 task.status = "running"
                 await session.commit()
                 try:
-                    await self._execute(svc, session, task)
+                    await self._execute(svc, session, task, resume=resume)
                 except asyncio.CancelledError:
                     await session.rollback()
                     task = await session.get(Task, task_id)
                     if task is not None and not self._is_terminal(task.status):
-                        await self._finalize_cancelled(session, task)
+                        if self._stopping and task_id not in self._cancel_flags:
+                            task.status = "interrupted"
+                            task.finished_at = datetime.now(timezone.utc)
+                            task.error_info = "interrupted by service shutdown"
+                            await session.commit()
+                            await self.event_bus.publish(task_id, "task_interrupted",
+                                                         status="interrupted")
+                        else:
+                            await self._finalize_cancelled(session, task)
                     raise
                 except Exception as exc:  # noqa: BLE001 - boundary must not leak
                     logger.error("task_run_error", task_id=task_id, error=str(exc))
@@ -131,21 +171,41 @@ class TaskManager:
                             payload={"error": str(exc)[:500]},
                         )
 
-    async def _execute(self, svc: TaskService, session: AsyncSession, task: Task) -> None:
+    async def _execute(self, svc: TaskService, session: AsyncSession, task: Task,
+                       *, resume: bool = False) -> None:
         """Run the agent, then persist results unless the task was cancelled."""
         repo = await svc.repository_service.get(session, task.repository_id)
         if repo is None:
             raise ValueError("Repository not found")
         agent = svc._get_agent()
         try:
-            out = await agent.run(
-                task_id=task.id,
-                repo_path=repo.workspace_path,
-                base_commit=task.base_commit,
-                goal=task.user_goal,
-                thread_id=task.thread_id,
-                emit_terminal=False,
-            )
+            action = "resume"
+            snapshot = None
+            if resume:
+                snapshot = await agent.asnapshot(task.thread_id)
+                action = checkpoint_action(
+                    snapshot, task_id=task.id, base_commit=task.base_commit,
+                    repo_path=repo.workspace_path, goal=task.user_goal,
+                    mode="mock" if self.settings.is_mock_mode else "real",
+                )
+                await self.event_bus.publish(task.id, "task_resumed", status="running",
+                                             payload={"checkpoint_action": action})
+            if resume and action in {"restore_review", "restore_final"} and snapshot:
+                # Never run the human-review node without an explicit approval.
+                restored = dict(snapshot["values"])
+                if action == "restore_review":
+                    restored["task_status"] = "waiting_approval"
+                out = {"result": restored}
+            else:
+                out = await agent.run(
+                    task_id=task.id,
+                    repo_path=repo.workspace_path,
+                    base_commit=task.base_commit,
+                    goal=task.user_goal,
+                    thread_id=task.thread_id,
+                    resume=resume,
+                    emit_terminal=False,
+                )
         finally:
             # Release the persistent checkpointer DB connection; otherwise
             # aiosqlite worker threads keep the process alive after shutdown.
@@ -217,6 +277,7 @@ class TaskManager:
     async def reconcile_on_startup(self) -> int:
         """Mark orphaned non-terminal tasks from a prior process as interrupted."""
         factory = self._factory()
+        interrupted: list[str] = []
         count = 0
         async with factory() as session:
             result = await session.execute(select(Task))
@@ -227,16 +288,19 @@ class TaskManager:
                     task.error_info = "interrupted by service restart"
                     task.finished_at = datetime.now(timezone.utc)
                     count += 1
+                    interrupted.append(task.id)
             if count:
                 await session.commit()
+        for task_id in interrupted:
+            await self.event_bus.publish(task_id, "task_interrupted", status="interrupted")
         if count:
             logger.info("tasks_reconciled", count=count)
         return count
 
     async def shutdown(self) -> None:
-        """Cancel all in-flight background tasks on service shutdown."""
-        for task_id, bg in list(self._tasks.items()):
-            self._cancel_flags.add(task_id)
+        """Stop in-flight workers; retain checkpoints for explicit recovery."""
+        self._stopping = True
+        for bg in list(self._tasks.values()):
             if not bg.done():
                 bg.cancel()
         for bg in list(self._tasks.values()):

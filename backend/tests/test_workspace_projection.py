@@ -40,3 +40,12 @@ async def test_source_reader_scoped_to_demo(client, test_settings):
             assert res.status_code == 400
     finally:
         app.dependency_overrides.pop(get_settings, None)
+
+
+@pytest.mark.asyncio
+async def test_benchmark_catalog_has_no_hidden_answers():
+    from app.workspace_api import benchmark_catalog
+    catalog = await benchmark_catalog()
+    assert len(catalog["methods"]) == 5
+    assert catalog["real_model_enabled"] is False
+    assert "gold_patch" not in str(catalog) and "hidden_tests" not in str(catalog)

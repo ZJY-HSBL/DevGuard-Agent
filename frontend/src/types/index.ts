@@ -71,3 +71,6 @@ export interface SourceFile { path:string; content:string; line_count:number }
 export interface TestRun { id:string; phase:string; exit_code:number|null; collected:number; passed:number; failed:number; skipped:number; duration_ms:number|null; cases:{nodeid:string;outcome:string;message:string|null;traceback_text:string|null}[] }
 export interface RuntimeSettings { provider_mode:string; provider:string; model:string; configured:boolean; timeout_seconds:number; retrieval_top_k:number; embedding_model:string; embedding_enabled:boolean; max_agent_steps:number; max_tool_calls:number; max_patch_attempts:number; task_timeout_seconds:number; token_budget:number|null; checkpoint_persistent:boolean }
 export interface BenchmarkRun { id:string; mode:string; metrics:Record<string,{tasks:number;repair_success_rate:number;top1_accuracy:number;mrr:number;avg_tool_calls:number}> }
+
+export interface ReviewMemory { id:string; category:string; strategy:string; verified:boolean; conditions:{base_commit:string; patch_hash:string; mode:string; validation_scope:string} }
+export interface BenchmarkCatalog {mode:string; methods:string[]; datasets:{split:string;count:number;tasks:{task_id:string;bug_type:string;difficulty:string}[]}[];real_model_enabled:boolean;execution:string}

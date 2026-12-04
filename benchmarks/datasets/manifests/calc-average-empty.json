@@ -1,6 +1,6 @@
 {
   "task_id": "calc-average-empty",
-  "gold_patch": "--- a/calculator.py\n+++ b/calculator.py\n@@ -23,4 +23,6 @@\n def average(values):\n     \"\"\"Return the arithmetic mean of values.\n \n     BUG: does not handle the empty-input case (should return 0.0).\n     \"\"\"\n-    return sum(values) / len(values)\n+    if not values:\n+        return 0.0\n+    return sum(values) / len(values)\n",
+  "gold_patch": "--- a/calculator.py\n+++ b/calculator.py\n@@ -23,6 +23,8 @@\n def average(values):\n     \"\"\"Return the arithmetic mean of values.\n \n     BUG: does not handle the empty-input case (should return 0.0).\n     \"\"\"\n-    return sum(values) / len(values)\n+    if not values:\n+        return 0.0\n+    return sum(values) / len(values)\n",
   "defect_locations": [
     "calculator.py::average"
   ],

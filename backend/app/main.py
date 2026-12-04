@@ -11,9 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import __version__
 from app.agent.events import EventBus
+from app.agent.event_store import EventStore
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, get_logger
-from app.db.session import create_all, get_session, init_db
+from app.db.session import create_all, dispose_engine, get_session, init_db
 from app.repositories.importer import ImportError_
 from app.schemas.common import (
     HealthResponse, PatchOut, RepositoryCreate, RepositoryOut, TaskCreate, TaskOut,
@@ -21,6 +22,7 @@ from app.schemas.common import (
 from app.services.repository_service import RepositoryService
 from app.services.task_service import TaskService
 from app.services.task_manager import TaskManager
+from app.services.memory_service import remember_review
 from app.models.entities import Approval, Patch, Task
 from sqlalchemy import select, update
 from app.workspace_api import router as workspace_router
@@ -64,7 +66,8 @@ async def lifespan(app: FastAPI):
     configure_logging()
     init_db(settings)
     await create_all()
-    TASK_MANAGER = _get_task_manager(settings)
+    EVENT_BUS.bind_store(EventStore(settings.data_dir / "event-journal.sqlite"))
+    TASK_MANAGER = TaskManager(settings, EVENT_BUS)
     reconciled = await TASK_MANAGER.reconcile_on_startup()
     logger.info("app_started", version=__version__,
                 mode="mock" if settings.is_mock_mode else "real",
@@ -74,6 +77,9 @@ async def lifespan(app: FastAPI):
     finally:
         if TASK_MANAGER is not None:
             await TASK_MANAGER.shutdown()
+        TASK_MANAGER = None
+        EVENT_BUS.bind_store(None)
+        await dispose_engine()
         logger.info("app_stopped")
 
 
@@ -193,6 +199,16 @@ async def cancel_task(task_id: str):
     return {"task_id": task_id, "cancel_requested": True}
 
 
+@app.post("/api/v1/tasks/{task_id}/resume")
+async def resume_task(task_id: str):
+    """Resume only an identity-checked checkpoint at a safe boundary."""
+    try:
+        await _get_task_manager().resume(task_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"task_id": task_id, "resume_requested": True}
+
+
 @app.get("/api/v1/tasks/{task_id}/runtime")
 async def task_runtime(task_id: str):
     """In-process runtime status of a task (for UI/debug)."""
@@ -300,6 +316,7 @@ async def approve_patch(
     session.add(Approval(patch_id=patch.id, patch_hash=patch.patch_hash,
                          decision=decision, note=note))
     patch.status = "accepted" if decision == "accept" else "rejected"
+    await remember_review(session, task, patch, decision)
     await session.commit()
     await EVENT_BUS.publish(task.id, "task_completed", status=task.status,
                             payload={"decision": decision, "patch_hash": patch.patch_hash})

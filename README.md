@@ -81,7 +81,7 @@ cd backend && .venv/bin/python -m pytest tests/ -q
 
 [Standalone HTML preview](docs/design/workspace-preview.html) · [Stage notes and validation limits](docs/development/UI_WORKSPACE_STAGE.md)
 
-The preview uses the actual project CSS and clearly labelled sample events. It is **not** a screenshot of the updated Vue/FastAPI runtime. Historical screenshots remain in `docs/screenshots/`. Real LLM calls are deferred; full build, CI and end-to-end checks are pending.
+The preview uses the actual project CSS and clearly labelled sample events. It is **not** a screenshot of the updated Vue/FastAPI runtime. Historical screenshots remain in `docs/screenshots/`. Real LLM calls are deferred. The v0.6 workspace snapshot passed [strict backend and frontend CI](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47331930686); new-stage validation is tracked in [framework stage notes](docs/development/FRAMEWORK_STAGE.md).
 
 
 ## Documentation

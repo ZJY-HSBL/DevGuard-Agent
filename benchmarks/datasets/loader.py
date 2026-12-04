@@ -7,6 +7,7 @@ and is loaded only by the evaluator, never by baselines or the Agent.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from benchmarks.schema import EvalManifest, VisibleTask
@@ -18,6 +19,8 @@ MANIFESTS_DIR = DATASETS_ROOT / "manifests"
 
 
 def load_visible_tasks(split: str = "dev") -> list[VisibleTask]:
+    if split not in {"dev", "test"}:
+        raise ValueError("Unknown dataset split")
     base = DEV_DIR if split == "dev" else TEST_DIR
     tasks: list[VisibleTask] = []
     for path in sorted(base.glob("*.json")):
@@ -27,6 +30,8 @@ def load_visible_tasks(split: str = "dev") -> list[VisibleTask]:
 
 
 def load_manifest(task_id: str) -> EvalManifest:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", task_id):
+        raise ValueError("Invalid task identifier")
     path = MANIFESTS_DIR / f"{task_id}.json"
     if not path.exists():
         raise FileNotFoundError(f"No eval manifest for task {task_id}")

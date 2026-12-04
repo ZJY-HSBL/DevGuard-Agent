@@ -1,5 +1,7 @@
 # HANDOVER — 开发交接
 
+> **Current stage (v0.7-dev):** [framework stage](FRAMEWORK_STAGE.md). The v0.6 snapshot is on GitHub at `d730a8b` with passing strict backend/frontend CI. Older unpushed/source-state references below are historical; use Git and CI for current status. Real models intentionally deferred.
+
 > 最新接续入口：[MOCK_REPAIR_STAGE.md](MOCK_REPAIR_STAGE.md)。远程 main `df77914` 仅含 CI 路径修复；本地 v0.6-dev ZIP 含完整 UI/修复流程开发，尚待构建和 Docker 联调。以下为历史记录。
 
 > 2026-12-04 update: remote base snapshot `268a756` was uploaded successfully; historical references below to remote `9094e92` are superseded. New workspace stage source changes are documented in [UI_WORKSPACE_STAGE.md](UI_WORKSPACE_STAGE.md). Ten UI routes implemented; full build/CI/E2E pending. Real models intentionally deferred. Older test results below are historical.

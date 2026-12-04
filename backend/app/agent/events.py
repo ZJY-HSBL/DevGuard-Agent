@@ -1,6 +1,6 @@
 """In-process event bus for real-time Agent execution traces (SSE).
 
-Events are persisted to the task_events table by TaskService; the bus provides
+The optional SQLite journal persists the complete SSE event stream; the bus provides
 real-time fan-out to SSE subscribers with monotonic sequence numbers, replay
 (last-event-id cursor), heartbeat support and output truncation/redaction.
 """
@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 
 from app.core.logging import get_logger
+from app.agent.event_store import EventStore
 
 logger = get_logger("events")
 
@@ -68,11 +69,18 @@ class EventBus:
     Subscribers get historical events after a cursor plus all future events.
     """
 
-    def __init__(self):
+    def __init__(self, store: EventStore | None = None):
+        self._store = store
         self._events: dict[str, list[AgentEvent]] = defaultdict(list)
         self._subscribers: dict[str, set[asyncio.Queue]] = defaultdict(set)
         self._lock = asyncio.Lock()
         self._persist_hook: Callable[[AgentEvent], None] | None = None
+
+    def bind_store(self, store: EventStore | None) -> None:
+        """Bind a fresh journal at application startup, before accepting requests."""
+        self._store = store
+        self._events.clear()
+        self._subscribers.clear()
 
     def set_persist_hook(self, hook: Callable[[AgentEvent], None]) -> None:
         """Register a callback to persist each event (e.g. into task_events)."""
@@ -103,27 +111,31 @@ class EventBus:
                 duration_ms=duration_ms,
                 payload=_redact(payload or {}),
             )
-            self._events[task_id].append(ev)
-            subscribers = list(self._subscribers[task_id])
+            if self._store is not None:
+                # Commit before fan-out so an acknowledged cursor is replayable.
+                ev = AgentEvent(**self._store.append(asdict(ev)))
+            else:
+                self._events[task_id].append(ev)
+            for q in self._subscribers[task_id]:
+                q.put_nowait(ev)
         if self._persist_hook:
             try:
                 self._persist_hook(ev)
             except Exception as exc:  # pragma: no cover - persistence must not break streaming
                 logger.warning("event_persist_failed", error=str(exc))
-        for q in subscribers:
-            q.put_nowait(ev)
         return ev
 
     def history(self, task_id: str, after_sequence: int = 0) -> list[AgentEvent]:
+        if self._store is not None:
+            return [AgentEvent(**item) for item in self._store.history(task_id, after_sequence)]
         return [e for e in self._events.get(task_id, []) if e.sequence > after_sequence]
 
     async def subscribe(self, task_id: str, after_sequence: int = 0) -> asyncio.Queue:
         """Create a subscriber queue, first seeded with replayable history."""
         q: asyncio.Queue = asyncio.Queue()
         async with self._lock:
-            for ev in self._events.get(task_id, []):
-                if ev.sequence > after_sequence:
-                    q.put_nowait(ev)
+            for ev in self.history(task_id, after_sequence):
+                q.put_nowait(ev)
             self._subscribers[task_id].add(q)
         return q
 
@@ -134,5 +146,5 @@ class EventBus:
     def is_terminal(self, event_type: str) -> bool:
         return event_type in {
             "task_completed", "task_failed", "task_cancelled", "task_budget_exceeded",
-            "approval_required",
+            "approval_required", "task_interrupted",
         }

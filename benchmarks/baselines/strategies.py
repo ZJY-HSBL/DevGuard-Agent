@@ -21,7 +21,7 @@ _PATCH_RULES = [
         "average",
         """--- a/calculator.py
 +++ b/calculator.py
-@@ -23,4 +23,6 @@
+@@ -23,6 +23,8 @@
  def average(values):
      \"\"\"Return the arithmetic mean of values.
  
@@ -107,8 +107,9 @@ def make_result(
         method=method,
         candidate_locations=locations,
         patch=_candidate_patch(task) if use_patch else "",
-        tool_calls=tool_calls,
-        model_calls=1,
+        # Stub methods never call a real model or Tool Registry.
+        tool_calls=0,
+        model_calls=0,
         input_tokens=0,
         output_tokens=0,
         duration_ms=0,

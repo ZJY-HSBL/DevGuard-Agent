@@ -1,6 +1,8 @@
 name: Scripted repair integration
 on:
   workflow_dispatch:
+  push:
+    branches: ["feat/framework-workspace", main]
 permissions:
   contents: read
 jobs:
@@ -23,4 +25,4 @@ jobs:
           DEVGUARD_RUN_DOCKER_DEMO: '1'
           LLM_PROVIDER: scripted
           CHECKPOINT_PERSISTENT: 'true'
-        run: python -m pytest tests/test_demo_docker.py -q
+        run: python -m pytest tests/test_demo_docker.py tests/test_benchmarks.py -q

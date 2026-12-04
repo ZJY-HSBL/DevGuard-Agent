@@ -7,8 +7,8 @@
 
 ## 设计原则
 
-1. **独立评测器**：`evaluators/repair.py` 不 import `backend/app`，自带最小补丁应用器，
-   在独立临时目录运行**隐藏测试**。gold patch 与 hidden tests 只存在于 `datasets/manifests/`，
+1. **独立评测器**：`evaluators/repair.py` 共享严格 Diff 校验器及 Docker 测试执行器，在独立临时目录
+   应用受限补丁，并在容器内执行**隐藏测试与回归测试**。无 Docker 时不执行候选代码。gold patch 与 hidden tests 只存在于 `datasets/manifests/`，
    Baseline 与 Agent 只能看到 `VisibleTask`。
 2. **统一协议**：所有方法共享同一数据集、代码版本、可访问范围、评测器与预算口径。
 3. **诚实标注**：区分 `independently_verified` / `verified_on_available_tests` /
@@ -48,15 +48,14 @@ cd backend
 - MRR = (1/N) Σ 1/rank_i，未命中记 0
 - 回归失败率、平均工具调用 / 模型调用 / Token / 执行时间 / 补丁尝试次数
 
-当前 stub 结果示例（full-003，2 个计算器任务）：
+历史 stub 结果示例（full-003，2 个计算器任务；来自旧宿主机评测器，非新版 Docker 结果）：
 
 | 方法 | 修复成功率 | Top-1 | MRR | 说明 |
 |---|---|---|---|---|
 | direct_llm / react / plan_execute / react_rag | 1.0 | 0.0 | 0.0 | 文件级定位，非符号级 |
 | ours | 1.0 | 1.0 | 1.0 | 证据驱动定位到符号 |
 
-> 注意：修复成功率均为 1.0 是因为规则基线直接产出 gold patch，**仅证明评测器与
-> 流水线正确**，不代表任何方法的真实能力差异。定位指标差异反映符号级粒度设计。
+> 注意：修复成功率均为 1.0 是因为规则基线直接产出 gold patch，**仅反映旧版流程的行为**，不代表任何方法的真实能力差异。定位指标差异反映符号级粒度设计。
 
 ## 消融实验
 
@@ -77,5 +76,5 @@ cd backend
 
 ```bash
 cd backend
-.venv/bin/python -m pytest tests/test_benchmarks.py -q   # 7 passed
+.venv/bin/python -m pytest tests/test_benchmarks.py -q   # 结构测试；Docker 集成需 DEVGUARD_RUN_DOCKER_DEMO=1
 ```

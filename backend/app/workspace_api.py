@@ -21,6 +21,7 @@ from app.models.entities import Repository, Task, TestRun
 from app.repositories.importer import ImportError_
 from app.schemas.common import RepositoryOut
 from app.services.repository_service import RepositoryService
+from app.services.memory_service import review_memory
 
 router = APIRouter(prefix="/api/v1", tags=["workspace"])
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -137,3 +138,29 @@ async def benchmark_runs() -> list[dict[str, Any]]:
         except (OSError, ValueError, SecurityError):
             continue
     return runs
+
+
+@router.get("/repositories/{repo_id}/memory")
+async def repository_memory(repo_id: str, session: AsyncSession = Depends(get_session)) -> list[dict]:
+    repo = await session.get(Repository, repo_id)
+    if repo is None:
+        raise HTTPException(404, "Repository not found")
+    return await review_memory(session, repo_id, repo.default_commit or "HEAD")
+
+
+@router.get("/benchmarks/catalog")
+async def benchmark_catalog() -> dict[str, Any]:
+    """Read public task descriptions only, without loading hidden manifests."""
+    methods = ["direct_llm", "react", "plan_execute", "react_rag", "ours"]
+    datasets = []
+    for split in ("dev", "test"):
+        folder = PROJECT_ROOT / "benchmarks" / "datasets" / split
+        tasks = []
+        for path in sorted(folder.glob("*.json")):
+            if path.is_symlink():
+                continue
+            visible = json.loads(path.read_text(encoding="utf-8"))["visible"]
+            tasks.append({key: visible[key] for key in ("task_id", "bug_type", "difficulty")})
+        datasets.append({"split": split, "count": len(tasks), "tasks": tasks})
+    return {"mode": "stub", "methods": methods, "datasets": datasets,
+            "real_model_enabled": False, "execution": "docker_only_cli"}

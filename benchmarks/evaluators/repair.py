@@ -1,199 +1,113 @@
-"""Independent repair evaluator.
+"""Independent scoring of candidate patches, with fail-closed Docker execution.
 
-This module is deliberately separate from backend/app: it implements its own
-minimal patch application and runs hidden tests in a subprocess with pytest.
-Neither the Agent nor any baseline can read the evaluator's hidden tests or
-gold patch. The evaluator is the single source of truth for repair success.
+Scoring does not consume the agent's claimed verification result. The strict
+text patch parser is shared with the repair engine; hidden tests remain outside
+its workspace until evaluation. Runtime isolation is not a malicious-code proof.
 """
-
 from __future__ import annotations
 
 import ast
-import json
+import re
 import shutil
-import subprocess
-import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from benchmarks.datasets.loader import load_manifest
-from benchmarks.schema import EvalManifest, EvalVerdict, MethodResult
+from app.repair.strict_diff import apply_hunks, parse_edits
+from benchmarks.datasets.loader import load_manifest, load_visible_tasks
+from benchmarks.schema import EvalVerdict, MethodResult
 
 
 class IndependentEvaluator:
-    """Applies a candidate patch to buggy source and judges with hidden tests."""
-
     def __init__(self, source_root: Path, split: str = "dev"):
         self.source_root = Path(source_root).resolve()
         self.split = split
 
-    # --- minimal, independent unified-diff subset (no backend import) ---
     @staticmethod
-    def _parse_diff(diff: str) -> dict[str, list[tuple[str, str]]]:
-        """Parse into {file: [(op, line), ...]}, honoring hunk start lines via
-        a '@<start>' marker so context lines align at the right offset."""
-        files: dict[str, list[tuple[str, str]]] = {}
-        current: str | None = None
-        import re as _re
-        for line in diff.splitlines():
-            if line.startswith(("diff --git", "index ", "--- ")):
-                continue
-            if line.startswith("+++ "):
-                path = line[4:].strip()
-                current = path[2:] if path.startswith("b/") else path
-                files.setdefault(current, [])
-                continue
-            if line.startswith("@@") and current is not None:
-                m = _re.search(r"@\s*-(\d+)", line)
-                start = int(m.group(1)) if m else 1
-                files[current].append(("@", str(max(0, start - 1))))
-                continue
-            if current is None or line.startswith("\\"):
-                continue
-            if line.startswith("+"):
-                files[current].append(("+", line[1:]))
-            elif line.startswith("-"):
-                files[current].append(("-", line[1:]))
-            elif line.startswith(" "):
-                files[current].append((" ", line[1:]))
-        return files
-
-    @staticmethod
-    def _apply(original: str, ops: list[tuple[str, str]]) -> str:
-        """Apply ops to original by locating each hunk's context anchor.
-
-        For each hunk we take its context/deletion lines as an exact block and
-        find that block in the original lines, then splice in the additions.
-        This avoids assuming hunks start at line 0.
-        """
-        lines = original.splitlines(keepends=False)
-        out: list[str] = []
-        cursor = 0
-        i = 0
-        while i < len(ops):
-            op, text = ops[i]
-            if op == "@":
-                # Jump to the hunk's declared start, but never backwards.
-                cursor = max(cursor, int(text))
-                i += 1
-                continue
-            # Collect one hunk body until the next '@' marker.
-            hunk: list[tuple[str, str]] = []
-            while i < len(ops) and ops[i][0] != "@":
-                hunk.append(ops[i]); i += 1
-            # Find an anchor: first context/deletion line of the hunk.
-            anchor = next((t for o, t in hunk if o in (" ", "-")), None)
-            if anchor is not None:
-                # Search from cursor for a line matching the anchor.
-                pos = cursor
-                while pos < len(lines) and lines[pos].rstrip() != anchor.rstrip():
-                    pos += 1
-                if pos < len(lines):
-                    cursor = pos
-            # Emit lines before the matched hunk location.
-            for o, t in hunk:
-                if o == " ":
-                    if cursor < len(lines):
-                        out.append(lines[cursor]); cursor += 1
-                elif o == "-":
-                    cursor += 1
-                elif o == "+":
-                    out.append(t)
-        out.extend(lines[cursor:])
-        return "\n".join(out) + ("\n" if out else "")
-
-    def _apply_patch(self, workdir: Path, diff: str) -> tuple[bool, str]:
-        parsed = self._parse_diff(diff)
-        if not parsed:
-            return False, "empty or unparseable patch"
-        for rel, ops in parsed.items():
-            # Path safety: stay inside workdir, source files only.
-            target = (workdir / rel).resolve()
-            if not str(target).startswith(str(workdir.resolve())):
-                return False, f"path escape: {rel}"
-            if not rel.endswith(".py"):
-                return False, f"non-python target: {rel}"
-            if not target.exists():
-                return False, f"missing target: {rel}"
-            original = target.read_text(encoding="utf-8")
-            result = self._apply(original, ops)
-            try:
+    def _apply_patch(workdir: Path, diff: str, allowed_files: list[str]) -> tuple[bool, str]:
+        """Validate all edits before writing any, including test protection."""
+        try:
+            changes = {}
+            for rel, hunks in parse_edits(diff).items():
+                path = PurePosixPath(rel)
+                if (rel not in allowed_files or path.is_absolute() or ".." in path.parts
+                        or "\\" in rel or any(part.startswith(".") for part in path.parts)
+                        or path.suffix != ".py" or path.name.startswith("test_")
+                        or path.name.endswith("_test.py") or path.name == "conftest.py"
+                        or any(part.lower() in {"test", "tests"} for part in path.parts[:-1])):
+                    raise ValueError(f"protected or out-of-scope target: {rel}")
+                target = workdir.joinpath(*path.parts)
+                for parent in [target, *target.parents]:
+                    if parent == workdir:
+                        break
+                    if parent.is_symlink():
+                        raise ValueError(f"symlink target: {rel}")
+                target.resolve().relative_to(workdir.resolve())
+                if not target.is_file() or target.stat().st_size > 2_000_000:
+                    raise ValueError(f"missing or oversized target: {rel}")
+                result = apply_hunks(target.read_text(encoding="utf-8"), hunks)
                 ast.parse(result)
-            except SyntaxError as exc:
-                return False, f"syntax error in {rel}: {exc.msg}"
-            target.write_text(result, encoding="utf-8")
-        return True, ""
+                changes[target] = result
+            for target, result in changes.items():
+                target.write_text(result, encoding="utf-8")
+            return True, ""
+        except (OSError, ValueError, SyntaxError) as exc:
+            return False, f"patch rejected: {exc}"
 
     @staticmethod
     def _rrank(candidates: list[str], locations: list[str]) -> tuple[float, bool, bool, bool]:
-        """Return (reciprocal_rank, top1, top3, top5) for defect localization.
-
-        A candidate is 'correct' only if it matches the defect at the required
-        granularity: a ``file::symbol`` gold location requires the candidate to
-        name the same file AND the same symbol (file-only candidates count as a
-        weaker hit with rank recorded but not a precise Top-K success).
-        """
-        gold = locations[0] if locations else ""
-        gold_file, _, gold_symbol = gold.partition("::")
-        rr = 0.0
-        for idx, cand in enumerate(candidates, start=1):
-            c_file, _, c_symbol = cand.partition("::")
-            if c_file != gold_file:
-                continue
-            if gold_symbol and c_symbol != gold_symbol:
-                # File matched but symbol did not: not a precise localization.
-                continue
-            rr = 1.0 / idx
-            break
-        return rr, rr == 1.0, 0 < rr >= 1 / 3, 0 < rr >= 1 / 5
+        gold = set(locations)
+        for idx, candidate in enumerate(candidates, start=1):
+            if candidate in gold or candidate.partition("::")[0] in gold:
+                return 1.0 / idx, idx == 1, idx <= 3, idx <= 5
+        return 0.0, False, False, False
 
     def evaluate(self, result: MethodResult) -> EvalVerdict:
-        manifest: EvalManifest = load_manifest(result.task_id)  # evaluator-only
-        rr, top1, top3, top5 = self._rrank(
-            result.candidate_locations, manifest.defect_locations
-        )
+        manifest = load_manifest(result.task_id)
+        task = next((t for t in load_visible_tasks(self.split) if t.task_id == result.task_id), None)
+        if task is None:
+            raise ValueError("Task does not belong to this evaluation split")
+        rr, top1, top3, top5 = self._rrank(result.candidate_locations, manifest.defect_locations)
 
-        detail: dict[str, object] = {}
+        def verdict(status: str, detail: dict, *, total: int = 0, passed: int = 0,
+                    regression_failed: bool = False) -> EvalVerdict:
+            return EvalVerdict(result.task_id, result.method, status,
+                               hidden_tests_total=total, hidden_tests_passed=passed,
+                               regression_failed=regression_failed, top1_correct=top1,
+                               top3_correct=top3, top5_correct=top5,
+                               reciprocal_rank=rr, detail=detail)
+
         if result.error or not result.patch.strip():
-            status = "insufficient_evidence"
-            detail["reason"] = result.error or "no patch produced"
-            return EvalVerdict(
-                result.task_id, result.method, status,
-                top1_correct=top1, top3_correct=top3, top5_correct=top5,
-                reciprocal_rank=rr, detail=detail,
-            )
-
+            return verdict("insufficient_evidence", {"reason": result.error or "no patch produced"})
         with tempfile.TemporaryDirectory(prefix="dg-eval-") as td:
             work = Path(td) / "work"
-            shutil.copytree(self.source_root, work)
-            ok, msg = self._apply_patch(work, result.patch)
+            shutil.copytree(self.source_root, work, symlinks=True,
+                            ignore=shutil.ignore_patterns(".git", ".env*", "__pycache__", ".venv"))
+            ok, msg = self._apply_patch(work, result.patch, task.allowed_files)
             if not ok:
-                return EvalVerdict(
-                    result.task_id, result.method, "verification_failed",
-                    top1_correct=top1, top3_correct=top3, top5_correct=top5,
-                    reciprocal_rank=rr, detail={"apply_error": msg},
-                )
-            # Write hidden tests (the method never saw these).
+                return verdict("verification_failed", {"apply_error": msg})
+            if not manifest.hidden_tests:
+                return verdict("insufficient_evidence", {"reason": "no independent tests"})
             for name, source in manifest.hidden_tests.items():
+                if not re.fullmatch(r"test_hidden_[A-Za-z0-9_]+\.py", name) or (work / name).exists() or (work / name).is_symlink():
+                    return verdict("verification_failed", {"reason": "unsafe hidden test path"})
                 (work / name).write_text(source, encoding="utf-8")
-            # Run hidden tests in a clean subprocess.
-            proc = subprocess.run(
-                [sys.executable, "-m", "pytest", "-q", *manifest.hidden_tests.keys()],
-                cwd=work, capture_output=True, text=True,
-                timeout=120, env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"},
-            )
-            passed = proc.returncode == 0
-            # Parse test counts from pytest output when available.
-            total = len(manifest.hidden_tests)
-            detail["pytest_returncode"] = proc.returncode
-            detail["pytest_stdout_tail"] = proc.stdout[-800:]
-
-        status = "independently_verified" if passed else "verification_failed"
-        return EvalVerdict(
-            result.task_id, result.method, status,
-            hidden_tests_total=total,
-            hidden_tests_passed=total if passed else 0,
-            regression_failed=not passed,
-            top1_correct=top1, top3_correct=top3, top5_correct=top5,
-            reciprocal_rank=rr, detail=detail,
-        )
+            # Lazy import keeps structural dataset checks model/daemon independent.
+            from app.core.config import Settings
+            from app.sandbox.docker_runner import SandboxUnavailable
+            from app.testing.runner import TestRunner
+            try:
+                runner = TestRunner(Settings(data_dir=Path(td) / "sandbox"))
+                raw, hidden = runner.run(work, list(manifest.hidden_tests))
+                regression_raw, regression = runner.run(work)
+            except (SandboxUnavailable, OSError, TimeoutError) as exc:
+                return verdict("insufficient_evidence", {"reason": f"sandbox unavailable: {exc}"})
+            hidden_passed = (raw.exit_code == 0 and not raw.timed_out and hidden.collected > 0
+                             and hidden.passed == hidden.collected)
+            regression_passed = (regression_raw.exit_code == 0 and not regression_raw.timed_out
+                                 and regression.collected > 0 and regression.passed == regression.collected)
+            detail = {"execution": "docker", "hidden_exit_code": raw.exit_code,
+                      "regression_exit_code": regression_raw.exit_code,
+                      "regression_collected": regression.collected}
+            return verdict("independently_verified" if hidden_passed and regression_passed
+                           else "verification_failed", detail, total=hidden.collected,
+                           passed=hidden.passed, regression_failed=not regression_passed)

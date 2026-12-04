@@ -1,4 +1,4 @@
-import type { Health, Repository, Task, Patch, FinalReport, AgentEvent, CodeFile, SourceFile, TestRun, RuntimeSettings, BenchmarkRun } from '@/types'
+import type { Health, Repository, Task, Patch, FinalReport, AgentEvent, CodeFile, SourceFile, TestRun, RuntimeSettings, BenchmarkRun, ReviewMemory, BenchmarkCatalog } from '@/types'
 
 const BASE = '/api/v1'
 
@@ -25,6 +25,8 @@ export const api = {
   repoSummary: (id:string) => request<Record<string,unknown>>(`/repositories/${id}/summary`),
   taskTests: (id:string) => request<TestRun[]>(`/tasks/${id}/tests`),
   settings: () => request<RuntimeSettings>('/settings/runtime'),
+  reviewMemory: (id:string) => request<ReviewMemory[]>(`/repositories/${id}/memory`),
+  benchmarkCatalog: () => request<BenchmarkCatalog>('/benchmarks/catalog'),
   benchmarkRuns: () => request<BenchmarkRun[]>('/benchmarks/runs'),
   listTasks: () => request<Task[]>('/tasks'),
   createTask: (data: { repository_id: string; goal: string; commit?: string }) =>
@@ -36,6 +38,7 @@ export const api = {
     request<{ patch_id: string; decision: string }>(`/patches/${id}/approve?decision=${decision}`, { method: 'POST' }),
   cancelTask: (id: string) =>
     request<{ task_id: string; cancel_requested: boolean }>(`/tasks/${id}/cancel`, { method: 'POST' }),
+  resumeTask: (id: string) => request<{task_id:string;resume_requested:boolean}>(`/tasks/${id}/resume`, {method:"POST"}),
   taskRuntime: (id: string) => request<Record<string, unknown>>(`/tasks/${id}/runtime`),
   /** Fetch historical events after a cursor (for gap-free reconnect). */
   eventHistory: (id: string, after: number = 0) =>
@@ -53,8 +56,9 @@ export function subscribeTaskEvents(
   onEvent: (event: AgentEvent) => void,
   onError?: (err: Event) => void,
   onOpen?: () => void,
+  afterSequence = 0,
 ): () => void {
-  const url = `${BASE}/tasks/${encodeURIComponent(taskId)}/events`
+  const url = `${BASE}/tasks/${encodeURIComponent(taskId)}/events?last_event_id=${afterSequence}`
   const source = new EventSource(url)
   source.onopen = () => onOpen?.()
   source.onmessage = (msg) => {
@@ -71,5 +75,5 @@ export function subscribeTaskEvents(
 }
 
 export function isTerminalEvent(eventType: string): boolean {
-  return ['task_completed', 'task_failed', 'task_cancelled', 'task_budget_exceeded', 'approval_required'].includes(eventType)
+  return ['task_completed', 'task_failed', 'task_cancelled', 'task_budget_exceeded', 'approval_required', 'task_interrupted'].includes(eventType)
 }

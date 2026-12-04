@@ -26,7 +26,7 @@ def test_state_machine_transitions():
     assert not can_transition("completed", "running")
     assert not can_transition("cancelled", "running")
     assert not can_transition("created", "completed")
-    assert not can_transition("interrupted", "queued")
+    assert can_transition("interrupted", "queued")
 
 
 @pytest.mark.asyncio

@@ -7,6 +7,10 @@ and that the evaluator never leaks ground truth to baselines. All stub mode.
 from __future__ import annotations
 
 import sys
+import os
+import shutil
+
+import pytest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -36,6 +40,7 @@ def test_dataset_valid_and_manifest_separated():
         assert not hasattr(t, "hidden_tests")
 
 
+@pytest.mark.skipif(os.getenv("DEVGUARD_RUN_DOCKER_DEMO") != "1", reason="requires Docker")
 def test_evaluator_accepts_gold_patch():
     ev = IndependentEvaluator(SRC)
     for task in load_visible_tasks("dev"):
@@ -65,7 +70,7 @@ def test_evaluator_rejects_broken_patch():
     v = ev.evaluate(MethodResult(task.task_id, "broken", patch=bad_patch,
                                  candidate_locations=[]))
     assert v.repair_status == "verification_failed"
-    assert "syntax" in str(v.detail.get("apply_error", ""))
+    assert "context" in str(v.detail.get("apply_error", ""))
 
 
 def test_localization_granularity_distinguishes_methods():
@@ -104,3 +109,21 @@ def test_metrics_computation():
     assert s["mrr"] == 0.5
     assert s["avg_tool_calls"] == 4.0
     assert s["regression_failure_rate"] == 0.5
+
+
+def test_gold_patches_apply_strictly_without_execution(tmp_path):
+    for task in load_visible_tasks("dev"):
+        work = tmp_path / task.task_id
+        shutil.copytree(SRC, work)
+        manifest = load_manifest(task.task_id)
+        ok, error = IndependentEvaluator._apply_patch(work, manifest.gold_patch, task.allowed_files)
+        assert ok, error
+
+
+def test_evaluator_rejects_test_target(tmp_path):
+    path = tmp_path / "test_protected.py"
+    path.write_text("x = 1\n")
+    diff = "--- a/test_protected.py\n+++ b/test_protected.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"
+    ok, _ = IndependentEvaluator._apply_patch(tmp_path, diff, [path.name])
+    assert not ok
+    assert path.read_text() == "x = 1\n"
