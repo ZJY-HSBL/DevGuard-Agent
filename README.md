@@ -1,16 +1,45 @@
 <div align="center">
 
-<img src="media/hero.svg" alt="reforge. — Repair with evidence. Verify with tests." width="100%">
-
-[English](README.md) · [中文](README_zh.md) · [Architecture](docs/ARCHITECTURE.md) · [Development](docs/development/STATUS.md)
-
-</div>
+<img src="media/logo.svg" alt="Reforge logo" width="96" height="96">
 
 # Reforge
 
-An evidence-first software repair workspace built with LangGraph, FastAPI and Vue. Formerly DevGuard-Agent, Reforge connects repository inspection, code retrieval, sandboxed testing, candidate patches and human review in a task-first interface.
+**Repair with evidence. Verify with tests.**
+
+[English](README.md) · [中文](README_zh.md)
+
+</div>
+
+An evidence-first software repair workspace built with LangGraph, FastAPI and Vue. Reforge connects repository inspection, code retrieval, sandboxed testing, candidate patches and human review in a task-first interface.
 
 > **Development preview — framework-first.** Scripted decisions and a predefined repair fixture support offline demonstration. Real LLM generation and semantic embeddings are deliberately deferred. No real-model repair success rate or formal release is claimed.
+
+## Run from source
+
+Requirements: Python 3.11–3.12, Node.js 22, Git and Docker for target-code execution. The repository name and existing `devguard` CLI remain unchanged for compatibility.
+
+```bash
+git clone https://github.com/ZJY-HSBL/DevGuard-Agent.git
+cd DevGuard-Agent
+docker build -f docker/Dockerfile.test -t devguard-test-runtime:0.1.0 .
+cd backend
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+devguard init
+devguard doctor
+LLM_PROVIDER=scripted python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+In another terminal, from the repository root:
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open http://127.0.0.1:5173. Import the bundled repair demo from Projects, choose it on the home page, and select the repair-demo goal. Inspect execution events, actual test results and the candidate diff. Approval records a review decision; the original repository is not modified. For Windows and CLI instructions, see [deployment](docs/DEPLOYMENT.md) and [scripted repair details](docs/development/MOCK_REPAIR_STAGE.md).
 
 ## What works today
 
@@ -48,33 +77,6 @@ flowchart TD
   D --> U
 ```
 
-## Run from source
-
-Requirements: Python 3.11–3.12, Node.js 22, Git and Docker for target-code execution. The repository name and existing `devguard` CLI remain unchanged for compatibility.
-
-```bash
-git clone https://github.com/ZJY-HSBL/DevGuard-Agent.git
-cd DevGuard-Agent
-docker build -f docker/Dockerfile.test -t devguard-test-runtime:0.1.0 .
-cd backend
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ".[dev]"
-devguard init
-devguard doctor
-LLM_PROVIDER=scripted python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
-
-In another terminal, from the repository root:
-
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
-Open http://127.0.0.1:5173. Import the bundled repair demo from Projects, choose it on the home page, and select the repair-demo goal. Inspect execution events, actual test results and the candidate diff. Approval records a review decision; the original repository is not modified. For Windows and CLI instructions, see [deployment](docs/DEPLOYMENT.md) and [scripted repair details](docs/development/MOCK_REPAIR_STAGE.md).
-
 ## Verification
 
 | Check | Recorded result |
@@ -93,7 +95,7 @@ These are recorded engineering checks, not real-model algorithm results. The Doc
 - [Architecture](docs/ARCHITECTURE.md) · [Agent design](docs/AGENT_DESIGN.md) · [Algorithms](docs/ALGORITHMS.md)
 - [Evaluation](docs/EVALUATION.md) · [Deployment](docs/DEPLOYMENT.md) · [Interview guide](docs/INTERVIEW_GUIDE.md)
 - [Status](docs/development/STATUS.md) · [Test report](docs/development/TEST_REPORT.md) · [Decisions](docs/development/DECISIONS.md) · [Roadmap](docs/development/ROADMAP.md) · [Handover](docs/development/HANDOVER.md)
-- [Brand assets](media/logo.svg) · [Brand header](media/hero.svg) · [Brand development log](docs/design/BRAND.md)
+- [Brand assets](media/logo.svg) · [Brand development log](docs/design/BRAND.md)
 
 ## License
 

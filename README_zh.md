@@ -1,16 +1,45 @@
 <div align="center">
 
-<img src="media/hero.svg" alt="reforge. — Repair with evidence. Verify with tests." width="100%">
-
-[English](README.md) · [中文](README_zh.md) · [Architecture](docs/ARCHITECTURE.md) · [Development](docs/development/STATUS.md)
-
-</div>
+<img src="media/logo.svg" alt="Reforge logo" width="96" height="96">
 
 # Reforge
 
-面向软件缺陷修复的证据驱动智能体工作台（原 DevGuard-Agent），基于 LangGraph、FastAPI 与 Vue，将仓库分析、代码检索、隔离测试、候选补丁和人工审查连接为完整工程流程。
+**Repair with evidence. Verify with tests.**
+
+[English](README.md) · [中文](README_zh.md)
+
+</div>
+
+面向软件缺陷修复的证据驱动智能体工作台，基于 LangGraph、FastAPI 与 Vue，将仓库分析、代码检索、隔离测试、候选补丁和人工审查连接为完整工程流程。
 
 > **开发预览 · 框架优先。** 当前采用明确标记的 Scripted Provider 与预定义修复补丁；测试与验证真实执行。暂不接入真实 LLM 和语义 Embedding，不宣称真实模型修复成功率或正式发布。
+
+## 快速开始
+
+需要 Python 3.11–3.12、Node.js 22、Git；执行目标代码需要 Docker。为保持现有环境兼容，GitHub 仓库地址和 `devguard` CLI 命令暂时不变。
+
+```bash
+git clone https://github.com/ZJY-HSBL/DevGuard-Agent.git
+cd DevGuard-Agent
+docker build -f docker/Dockerfile.test -t devguard-test-runtime:0.1.0 .
+cd backend
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+devguard init
+devguard doctor
+LLM_PROVIDER=scripted python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+另开终端，在仓库根目录执行：
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+访问 http://127.0.0.1:5173，在项目页面导入修复演示，再从首页选择该仓库并填入演示目标。查看真实执行事件、测试及候选 Diff；审批不会直接修改原始仓库。Windows 与 CLI 说明见[部署文档](docs/DEPLOYMENT.md)及[演示说明](docs/development/MOCK_REPAIR_STAGE.md)。
 
 ## 核心能力
 
@@ -48,33 +77,6 @@ flowchart TD
   D --> U
 ```
 
-## 快速开始
-
-需要 Python 3.11–3.12、Node.js 22、Git；执行目标代码需要 Docker。为保持现有环境兼容，GitHub 仓库地址和 `devguard` CLI 命令暂时不变。
-
-```bash
-git clone https://github.com/ZJY-HSBL/DevGuard-Agent.git
-cd DevGuard-Agent
-docker build -f docker/Dockerfile.test -t devguard-test-runtime:0.1.0 .
-cd backend
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ".[dev]"
-devguard init
-devguard doctor
-LLM_PROVIDER=scripted python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
-
-另开终端，在仓库根目录执行：
-
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
-访问 http://127.0.0.1:5173，在项目页面导入修复演示，再从首页选择该仓库并填入演示目标。查看真实执行事件、测试及候选 Diff；审批不会直接修改原始仓库。Windows 与 CLI 说明见[部署文档](docs/DEPLOYMENT.md)及[演示说明](docs/development/MOCK_REPAIR_STAGE.md)。
-
 ## 工程验证
 
 | 检查 | 已记录结果 |
@@ -93,7 +95,7 @@ npm run dev
 - [架构](docs/ARCHITECTURE.md) · [Agent 设计](docs/AGENT_DESIGN.md) · [算法](docs/ALGORITHMS.md)
 - [评测](docs/EVALUATION.md) · [部署](docs/DEPLOYMENT.md) · [面试指南](docs/INTERVIEW_GUIDE.md)
 - [状态](docs/development/STATUS.md) · [测试报告](docs/development/TEST_REPORT.md) · [决策](docs/development/DECISIONS.md) · [路线图](docs/development/ROADMAP.md) · [交接](docs/development/HANDOVER.md)
-- [SVG 标志](media/logo.svg) · [SVG 首页横幅](media/hero.svg) · [品牌开发记录](docs/design/BRAND.md)
+- [SVG 标志](media/logo.svg) · [品牌开发记录](docs/design/BRAND.md)
 
 ## 协议
 
