@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { FolderOpened, Operation, CircleCheck, Connection, Plus } from '@element-plus/icons-vue'
-import { useAppStore } from '@/stores'
+import {ref,computed,onMounted} from 'vue'
+import {useRouter} from 'vue-router'
+import {api} from '@/api'
+import {useAppStore} from '@/stores'
 import StatusBadge from '@/components/StatusBadge.vue'
-import EmptyState from '@/components/EmptyState.vue'
-const store=useAppStore()
-const metrics=computed(()=>[{label:'导入仓库',value:store.health?store.repositories.length:'—',note:'固定源码版本',icon:FolderOpened},{label:'任务记录',value:store.health?store.tasks.length:'—',note:'包含历史执行',icon:Operation},{label:'待人工审批',value:store.health?store.tasks.filter(t=>t.status==='waiting_approval').length:'—',note:'补丁审核门',icon:CircleCheck},{label:'Docker 沙箱',value:store.health?(store.health.docker_available?'就绪':'不可用'):'—',note:'隔离执行环境',icon:Connection}])
+const store=useAppStore(),router=useRouter(),repo=ref(''),goal=ref(''),busy=ref(false),error=ref('')
+const recent=computed(()=>store.tasks.slice(0,5))
+const actions=[{label:'分析项目结构',goal:'分析仓库结构、关键函数和测试覆盖情况。'},{label:'检查边界条件',goal:'检查边界条件缺陷，收集测试证据。'},{label:'运行修复演示',goal:'演示：修复 average 空输入缺陷'}]
+onMounted(async()=>{await store.refreshRepositories();if(!repo.value)repo.value=store.repositories[0]?.id||''})
+async function submit(){if(busy.value||!repo.value||!goal.value.trim())return;busy.value=true;error.value='';try{const task=await api.createTask({repository_id:repo.value,goal:goal.value.trim()});await router.push({path:'/tasks',query:{task_id:task.id}})}catch(e){error.value=String(e)}finally{busy.value=false}}
 </script>
-<template><div><div class="page-head"><div><h1>项目总览</h1><p class="subtitle">从源码分析、缺陷定位到补丁验证，统一管理 Agent 任务。</p></div><router-link to="/repositories" class="btn primary"><el-icon><Plus/></el-icon> 导入仓库</router-link></div>
-<div class="notice warn" v-if="store.health?.mode==='mock'">当前运行 Mock / Scripted Provider。工具与任务记录来自后端实际执行；模型决策为脚本模拟，不代表真实模型修复效果。</div>
-<div class="metric-grid overview-ledger" aria-label="工作区概况"><div class="metric" v-for="m in metrics" :key="m.label"><div class="metric-label">{{m.label}}<el-icon><component :is="m.icon"/></el-icon></div><div class="metric-value">{{m.value}}</div><div class="metric-note">{{m.note}}</div></div></div>
-<div class="split overview-split"><section class="panel"><div class="panel-head"><h2>最近任务</h2><router-link to="/tasks">全部任务</router-link></div><div v-if="store.loading" class="loading">正在加载任务…</div><div v-else-if="store.tasks.length" class="table-wrap"><table class="data-table"><thead><tr><th>任务目标</th><th>状态</th><th>步数</th></tr></thead><tbody><tr v-for="t in store.tasks.slice(0,8)" :key="t.id"><td><router-link :to="{path:'/tasks',query:{task_id:t.id}}">{{t.user_goal}}</router-link><div class="mono muted">{{t.id.slice(0,8)}}</div></td><td><StatusBadge :value="t.status"/></td><td>{{t.step_count}}</td></tr></tbody></table></div><EmptyState v-else title="暂无任务" detail="导入仓库后，在 Agent 工作台创建任务。"><router-link to="/tasks" class="btn small section-gap">打开工作台</router-link></EmptyState></section>
-<section class="panel"><div class="panel-head"><h2>系统就绪检查</h2><StatusBadge :value="store.health?.status"/></div><div class="panel-body"><div class="kv"><span>Provider</span><StatusBadge :value="store.health?.provider_mode || store.health?.mode"/></div><div class="kv"><span>数据库</span><StatusBadge :value="store.health ? (store.health.database_ok?'ok':'error'):'unknown'"/></div><div class="kv"><span>Docker</span><StatusBadge :value="store.health ? (store.health.docker_available?'ready':'blocked'):'unknown'"/></div><div class="kv"><span>语义模型</span><router-link to="/settings">查看配置</router-link></div><p class="footer-note">没有真实模型或 Docker 时，系统不会将模拟结果标记为实际修复成功。</p></div></section></div>
-<section class="panel section-gap"><div class="panel-head"><h2>工作流程</h2><span class="muted mono">LangGraph</span></div><ol class="workflow-steps"><li v-for="(s,i) in ['仓库导入','静态分析','Agent 决策','隔离测试','补丁验证','人工审查']" :key="s"><span class="step-number">{{String(i+1).padStart(2,'0')}}</span><span>{{s}}</span></li></ol></section></div></template>
+<template><div class="home-product">
+<section class="home-intro"><h1>今天，修复什么？</h1><p>描述一个软件缺陷，从代码证据到可审查的修复。</p></section>
+<form class="task-composer" @submit.prevent="submit"><label class="sr-only" for="home-goal">任务目标</label><textarea id="home-goal" v-model="goal" rows="4" required placeholder="描述缺陷、测试需求或代码审查目标…"/><div class="composer-actions"><div class="row wrap"><label class="sr-only" for="home-repo">目标仓库</label><select id="home-repo" v-model="repo" required><option value="">选择仓库</option><option v-for="r in store.repositories" :key="r.id" :value="r.id">{{r.name}}</option></select><router-link to="/repositories" class="subtle-link">导入项目</router-link></div><button class="btn primary" :disabled="busy||!repo||!goal.trim()">{{busy?'提交中…':'启动任务'}} <span aria-hidden="true">↗</span></button></div></form>
+<p v-if="error" class="notice error" role="alert">{{error}}</p><p v-if="store.health?.mode==='mock'" class="mode-note">当前为 Mock / Scripted 模式。模型决策是脚本模拟，测试与验证仍需实际执行。</p>
+<div class="prompt-actions"><button v-for="a in actions" :key="a.label" class="prompt-action" @click="goal=a.goal">{{a.label}} <span aria-hidden="true">↗</span></button></div>
+<section class="recent-section"><div class="row spread section-title"><h2>最近任务</h2><router-link to="/history">查看全部</router-link></div><div v-if="recent.length"><router-link v-for="t in recent" :key="t.id" :to="{path:'/tasks',query:{task_id:t.id}}" class="history-row"><div><strong>{{t.user_goal}}</strong><small>{{store.repositories.find(r=>r.id===t.repository_id)?.name||t.repository_id.slice(0,8)}} · {{t.id.slice(0,8)}}</small></div><StatusBadge :value="t.status"/></router-link></div><p v-else class="muted empty-history">尚无任务。选择仓库并创建第一个任务。</p></section>
+</div></template>
