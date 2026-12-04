@@ -14,7 +14,7 @@ from app.agent.service import AgentService
 from app.agent.events import EventBus
 from app.core.config import Settings
 from app.core.logging import get_logger
-from app.core.security import content_hash
+from app.core.security import content_hash, redact
 from app.models.entities import (
     Patch, PatchVerification, Task, TaskEvent, TestCase, TestRun,
 )
@@ -40,6 +40,10 @@ class TaskService:
     async def create_task(
         self, session: AsyncSession, repository_id: str, goal: str, commit: str | None = None
     ) -> Task:
+        if self.settings.llm_provider != "scripted" and (
+            self.settings.is_mock_mode or not self.settings.llm_base_url
+        ):
+            raise ValueError("Selected model provider is not configured; no silent mock fallback")
         repo = await self.repository_service.get(session, repository_id)
         if repo is None:
             raise ValueError(f"Repository not found: {repository_id}")
@@ -74,14 +78,27 @@ class TaskService:
         )
         result = out["result"]
 
+        await self.persist_result(session, task, result)
+        logger.info("task_completed", task_id=task.id, status=task.status)
+        return {
+            "task_id": task.id, "status": task.status, "mode": out["mode"],
+            "steps": task.step_count, "final_report": task.final_report, "thread_id": task.thread_id,
+        }
+
+    async def persist_result(
+        self, session: AsyncSession, task: Task, result: dict[str, Any],
+        *, status: str | None = None,
+    ) -> None:
+        """Shared result persistence for CLI and the asynchronous Web worker."""
         # Persist final status/report.
-        task.status = result.get("task_status", "completed")
+        task.status = status or result.get("task_status", "completed")
         task.current_step = result.get("current_step")
         task.step_count = result.get("step_count", 0)
         task.token_usage = result.get("token_usage", 0)
         task.error_info = result.get("error_info")
         task.final_report = result.get("final_report")
-        task.finished_at = datetime.now(timezone.utc)
+        task.finished_at = (None if task.status == "waiting_approval"
+                            else datetime.now(timezone.utc))
         await session.flush()
 
         # Record structured events from tool calls/results.
@@ -100,63 +117,60 @@ class TaskService:
             )
             session.add(event)
 
-        # Persist baseline test run.
+        # Persist actual baseline and regression runs, never inferred pass counts.
+        runs: list[tuple[str, dict[str, Any]]] = []
         baseline = result.get("baseline_tests")
         if baseline:
+            runs.append(("baseline", baseline))
+        for evidence in result.get("verification_results") or []:
+            after = evidence.get("after")
+            if isinstance(after, dict) and evidence.get("engine_invoked"):
+                runs.append(("regression", after))
+        for phase, data in runs:
             run = TestRun(
-                task_id=task.id,
-                commit_sha=task.base_commit,
-                phase="baseline",
-                command="pytest (docker sandbox)",
-                exit_code=baseline.get("exit_code"),
-                collected=baseline.get("collected", 0),
-                passed=baseline.get("passed", 0),
-                failed=baseline.get("failed", 0),
-                skipped=baseline.get("skipped", 0),
+                task_id=task.id, commit_sha=task.base_commit, phase=phase,
+                command="pytest (docker sandbox)", exit_code=data.get("exit_code"),
+                collected=data.get("collected", 0), passed=data.get("passed", 0),
+                failed=data.get("failed", 0), skipped=data.get("skipped", 0),
+                duration_ms=data.get("duration_ms"),
             )
             session.add(run)
             await session.flush()
-            for case in baseline.get("cases", []):
+            for case in data.get("cases", []):
                 session.add(TestCase(
-                    run_id=run.id,
-                    nodeid=case.get("nodeid", ""),
+                    run_id=run.id, nodeid=case.get("nodeid", ""),
                     outcome=case.get("outcome", "error"),
-                    message=case.get("message"),
-                    traceback_text=case.get("traceback_text"),
-                    origin="original",
+                    message=redact(str(case.get("message") or "")),
+                    traceback_text=redact(str(case.get("traceback_text") or "")),
+                    duration_ms=case.get("duration_ms"), origin="original",
                 ))
 
-        # Persist candidate patches (never marked verified unless verification passed).
-        for p in result.get("patch_history") or []:
+        # Persist each candidate with its own verification evidence. Older
+        # checkpoints without hash attribution are conservatively unverified.
+        verifications = result.get("verification_results") or []
+        seen_hashes: set[str] = set()
+        for candidate in result.get("patch_history") or []:
+            diff = candidate.get("unified_diff", "")
+            patch_hash = candidate.get("patch_hash") or content_hash(diff)[:16]
+            if patch_hash in seen_hashes:
+                continue
+            seen_hashes.add(patch_hash)
+            evidence = [v for v in verifications if v.get("patch_hash") == patch_hash]
+            verified = bool(diff.strip() and evidence and evidence[-1].get("passed")
+                            and evidence[-1].get("engine_invoked"))
             patch = Patch(
-                task_id=task.id,
-                base_commit=task.base_commit,
-                patch_hash=p.get("patch_hash", ""),
-                unified_diff=p.get("unified_diff", ""),
-                rationale=p.get("rationale"),
-                status="candidate",
-                verified=False,
+                task_id=task.id, base_commit=task.base_commit, patch_hash=patch_hash,
+                unified_diff=diff, rationale=candidate.get("rationale"),
+                status="verified" if verified else "candidate", verified=verified,
             )
             session.add(patch)
             await session.flush()
-            for v in result.get("verification_results") or []:
+            for v in evidence:
                 session.add(PatchVerification(
-                    patch_id=patch.id,
-                    check_name="aggregate",
-                    passed=bool(v.get("passed")),
-                    detail=json.dumps(v.get("checks", []), ensure_ascii=False)[:2000],
+                    patch_id=patch.id, check_name="aggregate", passed=bool(v.get("passed")),
+                    detail=redact(json.dumps(v.get("checks", []), ensure_ascii=False))[:8000],
                 ))
-
         await session.flush()
-        logger.info("task_completed", task_id=task.id, status=task.status)
-        return {
-            "task_id": task.id,
-            "status": task.status,
-            "mode": out["mode"],
-            "steps": task.step_count,
-            "final_report": task.final_report,
-            "thread_id": task.thread_id,
-        }
 
     async def get(self, session: AsyncSession, task_id: str) -> Task | None:
         result = await session.execute(select(Task).where(Task.id == task_id))

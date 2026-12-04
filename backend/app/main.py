@@ -21,8 +21,9 @@ from app.schemas.common import (
 from app.services.repository_service import RepositoryService
 from app.services.task_service import TaskService
 from app.services.task_manager import TaskManager
-from app.models.entities import Approval, Patch
-from sqlalchemy import select
+from app.models.entities import Approval, Patch, Task
+from sqlalchemy import select, update
+from app.workspace_api import router as workspace_router
 
 logger = get_logger("main")
 
@@ -84,6 +85,9 @@ app = FastAPI(
 )
 
 
+app.include_router(workspace_router)
+
+
 @app.get("/api/v1/health", response_model=HealthResponse)
 async def health(settings: Settings = Depends(get_settings)):
     from sqlalchemy import text
@@ -99,7 +103,7 @@ async def health(settings: Settings = Depends(get_settings)):
     return HealthResponse(
         status="ok",
         version=__version__,
-        mode="mock" if settings.is_mock_mode else "real",
+        mode="mock" if settings.llm_provider == "scripted" else "real",
         provider_mode=settings.provider_mode,
         docker_available=_docker_available(),
         database_ok=db_ok,
@@ -248,20 +252,59 @@ async def approve_patch(
     decision: str = "accept",
     note: str | None = None,
     session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
 ):
     result = await session.execute(select(Patch).where(Patch.id == patch_id))
     patch = result.scalar_one_or_none()
     if patch is None:
         raise HTTPException(status_code=404, detail="Patch not found")
-    # Approval binds to the exact patch hash.
-    session.add(Approval(
-        patch_id=patch.id, patch_hash=patch.patch_hash,
-        decision="accept" if decision == "accept" else "reject", note=note,
-    ))
-    if decision == "reject":
-        patch.status = "rejected"
-    await session.flush()
-    return {"patch_id": patch.id, "decision": decision, "patch_hash": patch.patch_hash}
+    if decision not in {"accept", "reject"}:
+        raise HTTPException(status_code=422, detail="Unsupported review decision")
+    if patch.status in {"accepted", "rejected"}:
+        raise HTTPException(status_code=409, detail="Patch has already been reviewed")
+    if decision == "accept" and (not patch.verified or not patch.unified_diff.strip()):
+        raise HTTPException(status_code=409, detail="Unverified or empty patch cannot be accepted")
+    task = await session.get(Task, patch.task_id)
+    if task is None or task.status != "waiting_approval":
+        raise HTTPException(409, "Task is not awaiting approval")
+    from app.core.security import content_hash
+    if (task.base_commit != patch.base_commit
+            or content_hash(patch.unified_diff)[:16] != patch.patch_hash):
+        raise HTTPException(409, "Patch hash or base commit mismatch")
+    if not patch.verified:
+        raise HTTPException(409, "Only the current verified candidate can be reviewed")
+    # Atomic claim in the application DB. Competing review/cancel requests
+    # cannot both transition this waiting task. No target repository writeback.
+    claimed = await session.execute(update(Task).where(
+        Task.id == task.id, Task.status == "waiting_approval"
+    ).values(status="running"))
+    if getattr(claimed, "rowcount", 0) != 1:
+        raise HTTPException(409, "Task state changed during review")
+    from app.agent.service import AgentService
+    from datetime import datetime, timezone
+    agent = AgentService(settings)
+    try:
+        result_state = await agent.approve(
+            task.thread_id, "approved" if decision == "accept" else "rejected",
+            task_id=task.id, base_commit=task.base_commit, patch_hash=patch.patch_hash,
+        )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    finally:
+        await agent.aclose()
+    task.status = result_state["task_status"]
+    task.current_step = result_state.get("current_step")
+    task.step_count = result_state.get("step_count", task.step_count)
+    task.final_report = result_state.get("final_report")
+    task.finished_at = datetime.now(timezone.utc)
+    session.add(Approval(patch_id=patch.id, patch_hash=patch.patch_hash,
+                         decision=decision, note=note))
+    patch.status = "accepted" if decision == "accept" else "rejected"
+    await session.commit()
+    await EVENT_BUS.publish(task.id, "task_completed", status=task.status,
+                            payload={"decision": decision, "patch_hash": patch.patch_hash})
+    return {"patch_id": patch.id, "decision": decision, "patch_hash": patch.patch_hash,
+            "task_status": task.status}
 
 
 @app.get("/api/v1/tasks/{task_id}/events")

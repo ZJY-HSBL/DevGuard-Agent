@@ -1,5 +1,10 @@
 # STATUS — 项目开发状态
 
+> 2026-12-04 v0.6-dev local snapshot: [Mock repair stage](MOCK_REPAIR_STAGE.md). Remote main `df77914` only contains two fixture-path fixes; full UI/repair changes not pushed. Remote baseline CI 71 passed / 74% coverage (run 47284390125); local snapshot 32 targeted unit checks passed; full backend/frontend/Docker blocked. Real models intentionally deferred.
+
+> 2026-12-04 update: remote base snapshot `268a756` was uploaded successfully; historical references below to remote `9094e92` are superseded. New workspace stage source changes are documented in [UI_WORKSPACE_STAGE.md](UI_WORKSPACE_STAGE.md). Ten UI routes implemented; full build/CI/E2E pending. Real models intentionally deferred. Older test results below are historical.
+
+
 > 最近更新：2026-12-03 02:05 GMT+8（第二阶段 Stage C/D/E/F/G 完成）
 > 本文件以真实 Git 记录、测试执行与运行结果为准，不以文件名/类名推断功能。
 

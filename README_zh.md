@@ -36,6 +36,10 @@ Docker 沙箱（非 root、无网络、只读、资源限制）
 SQLite（仓库、任务、事件、检查点、测试、补丁、记忆、评测）
 ```
 
+## 无模型修复演示（v0.6-dev 开发版）
+
+参见[本轮开发记录及运行步骤](docs/development/MOCK_REPAIR_STAGE.md)。内置修复示例使用明确标记的预定义补丁，而非真实 LLM 生成结果；基准和回归测试仍必须在 Docker 中真实执行。当前开发版尚待完整 CI 与浏览器联调。
+
 ## 快速开始
 
 完整说明见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。
@@ -71,15 +75,14 @@ cd backend && .venv/bin/python -m pytest tests/ -q
 # 37 passed（v0.4.0 基线）
 ```
 
-## 真实运行截图
+## 新版界面设计预览
 
-| 项目总览 | 仓库管理 |
-|---|---|
-| ![总览](docs/screenshots/overview.png) | ![仓库](docs/screenshots/repositories.png) |
+![新版工作台布局](docs/design/workspace-preview.png)
 
-任务工作台：![任务](docs/screenshots/tasks.png)
+[独立 HTML 预览](docs/design/workspace-preview.html) · [阶段说明与验证限制](docs/development/UI_WORKSPACE_STAGE.md)
 
-> 截图来自真实本地运行（后端 API + Vite 开发服务器），非模拟生成。
+预览使用实际项目 CSS 和明确标注的示例事件，并非新版本实际前后端运行截图。旧版真实截图仍保留在 `docs/screenshots/`。本阶段不调用真实 LLM；全量构建、CI 与端到端联调待验证。
+
 
 ## 文档
 

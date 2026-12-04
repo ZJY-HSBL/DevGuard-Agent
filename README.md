@@ -36,6 +36,10 @@ Docker sandbox (non-root, no network, read-only, resource limits)
 SQLite (repositories, tasks, events, checkpoints, tests, patches, memory, benchmarks)
 ```
 
+## Offline scripted repair demo (v0.6-dev)
+
+See [Mock repair stage](docs/development/MOCK_REPAIR_STAGE.md) for exact setup and validation limits. The bundled repair example uses a **predefined fixture patch**, never a real model output; baseline and regression execution require Docker. This development snapshot still requires full CI and browser integration validation.
+
 ## Quick start
 
 See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for full instructions.
@@ -71,15 +75,14 @@ cd backend && .venv/bin/python -m pytest tests/ -q
 # 37 passed (v0.4.0 baseline)
 ```
 
-## Screenshots (real runs)
+## Workspace design preview
 
-| 项目总览 | 仓库管理 |
-|---|---|
-| ![overview](docs/screenshots/overview.png) | ![repositories](docs/screenshots/repositories.png) |
+![Workspace layout preview](docs/design/workspace-preview.png)
 
-任务工作台：![tasks](docs/screenshots/tasks.png)
+[Standalone HTML preview](docs/design/workspace-preview.html) · [Stage notes and validation limits](docs/development/UI_WORKSPACE_STAGE.md)
 
-> Screenshots are captured from a real local run (backend API + Vite dev server), not mocked.
+The preview uses the actual project CSS and clearly labelled sample events. It is **not** a screenshot of the updated Vue/FastAPI runtime. Historical screenshots remain in `docs/screenshots/`. Real LLM calls are deferred; full build, CI and end-to-end checks are pending.
+
 
 ## Documentation
 

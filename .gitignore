@@ -44,3 +44,8 @@ dg-sandbox-*/
 # Nested git repos inside examples (kept on disk for commit-pinning demos,
 # but never tracked as submodules)
 examples/**/.git/
+
+# SQLite checkpoint files
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -63,7 +64,7 @@ def _count_files(path: Path) -> tuple[int, int]:
     total = 0
     skip = {".git", ".venv", "node_modules", "__pycache__"}
     for f in path.rglob("*"):
-        if f.is_file() and not any(p in skip for p in f.relative_to(path).parts):
+        if not f.is_symlink() and f.is_file() and not any(p in skip for p in f.relative_to(path).parts):
             count += 1
             total += f.stat().st_size
     return count, total
@@ -78,7 +79,7 @@ def import_local_repository(
         raise ImportError_(f"Local source is not a directory: {src}")
 
     settings.ensure_dirs()
-    key = content_hash(str(src))[:12]
+    key = content_hash(str(src))[:12] + "-" + uuid.uuid4().hex[:12]
     workspace = settings.data_dir / "repositories" / key
     if workspace.exists():
         shutil.rmtree(workspace)
@@ -88,7 +89,8 @@ def import_local_repository(
     if total_bytes > 100 * 1024 * 1024:
         raise ImportError_(f"Repository too large: {total_bytes} bytes (limit 100MB)")
 
-    shutil.copytree(src, workspace, ignore=shutil.ignore_patterns(".venv", "node_modules", "__pycache__", ".git"))
+    shutil.copytree(src, workspace, symlinks=True,
+                    ignore=shutil.ignore_patterns(".venv", "node_modules", "__pycache__", ".git"))
 
     # If the source has no git history (e.g. bundled example projects), create a
     # throwaway git repo in the isolated workspace so the version can still be
@@ -136,7 +138,7 @@ def import_github_repository(
     """
     owner, repo = parse_github_url(url)
     settings.ensure_dirs()
-    key = content_hash(f"github:{owner}/{repo}:{commit or 'HEAD'}")[:12]
+    key = content_hash(f"github:{owner}/{repo}:{commit or 'HEAD'}")[:12] + "-" + uuid.uuid4().hex[:12]
     workspace = settings.data_dir / "repositories" / key
     if workspace.exists():
         shutil.rmtree(workspace)

@@ -113,6 +113,8 @@ def make_select_action(provider: LLMProvider, registry: ToolRegistry):
         evidence = {
             "steps": state.get("step_count", 0),
             "has_baseline": bool(state.get("baseline_tests")),
+            "baseline_attempted": any(r.get("tool_name") == "run_baseline_tests"
+                                      for r in state.get("tool_results") or []),
             "has_search": has_search,
             "candidates": len(state.get("candidate_locations") or []),
             "has_patch": bool(state.get("current_patch")),

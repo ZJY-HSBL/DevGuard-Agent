@@ -93,7 +93,7 @@ class ScriptedProvider(LLMProvider):
         candidates_count = int(m.group(1)) if m else 0
         has_patch = flag("has_patch")
 
-        if not has_baseline:
+        if not has_baseline and not flag("baseline_attempted"):
             return decision("execute_tool", "run_baseline_tests",
                             expected="collect baseline test evidence",
                             summary="mock: collect baseline tests first")
@@ -110,6 +110,8 @@ class ScriptedProvider(LLMProvider):
             return decision("generate_patch",
                             expected="produce a minimal candidate patch",
                             summary="mock: attempt candidate patch from evidence")
+        if has_patch and not has_baseline:
+            return decision("finalize_task", summary="mock: test environment unavailable; no repair claim")
         return decision("verify_patch",
                         expected="verify patch against tests deterministically",
                         summary="mock: verify candidate patch")

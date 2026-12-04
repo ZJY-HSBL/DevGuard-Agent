@@ -1,0 +1,2 @@
+# Preserve byte-identical scripted demo fixtures on all platforms.
+examples/buggy_projects/calculator_repair/*.py text eol=lf

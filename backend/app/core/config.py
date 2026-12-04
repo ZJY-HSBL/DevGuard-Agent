@@ -90,7 +90,7 @@ class Settings(BaseSettings):
 
     @property
     def provider_mode(self) -> str:
-        if self.is_mock_mode:
+        if self.llm_provider == "scripted":
             return "mock"
         return "local_llm" if self.llm_provider == "local_llm" else "remote_llm"
 

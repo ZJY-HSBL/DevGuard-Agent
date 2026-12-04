@@ -89,6 +89,7 @@ def test_real_diff_invokes_engine_and_writes_evidence(tmp_path):
     diff = "--- a/mod.py\n+++ b/mod.py\n@@ -1,2 +1,2 @@\n def f():\n-    return 1\n+    return 2\n"
     baseline = {
         "has_tests": True,
+        "exit_code": 1,
         "collected": 1,
         "passed": 0,
         "failed": 1,

@@ -34,7 +34,7 @@ class AgentEvent:
     def to_sse(self) -> str:
         """Serialize to an SSE frame (data line)."""
         import json
-        return f"data: {json.dumps(asdict(self), ensure_ascii=False, default=str)}\n\n"
+        return f"id: {self.sequence}\ndata: {json.dumps(asdict(self), ensure_ascii=False, default=str)}\n\n"
 
 
 _SENSITIVE_KEYS = {"api_key", "token", "secret", "password", "authorization"}
@@ -54,8 +54,10 @@ def _redact(value: Any, depth: int = 0) -> Any:
         return out
     if isinstance(value, list):
         return [_redact(v, depth + 1) for v in value[:50]]
-    if isinstance(value, str) and len(value) > 4000:
-        return value[:4000] + "...(truncated)"
+    if isinstance(value, str):
+        from app.core.security import redact
+        safe = redact(value)
+        return safe[:4000] + "...(truncated)" if len(safe) > 4000 else safe
     return value
 
 
@@ -132,4 +134,5 @@ class EventBus:
     def is_terminal(self, event_type: str) -> bool:
         return event_type in {
             "task_completed", "task_failed", "task_cancelled", "task_budget_exceeded",
+            "approval_required",
         }

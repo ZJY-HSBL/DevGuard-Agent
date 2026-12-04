@@ -1,200 +1,36 @@
-<template>
-  <div>
-    <div class="panel">
-      <h3>创建 Agent 任务</h3>
-      <el-form :inline="true" :model="form" label-width="90px">
-        <el-form-item label="仓库">
-          <el-select v-model="form.repository_id" placeholder="选择仓库" style="width: 260px">
-            <el-option v-for="r in store.repositories" :key="r.id" :label="r.name" :value="r.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="目标">
-          <el-input v-model="form.goal" placeholder="自然语言任务需求" style="width: 380px" />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="submitting" @click="submit">运行</el-button>
-        </el-form-item>
-      </el-form>
-    </div>
-
-    <div class="panel" style="margin-top: 18px">
-      <div class="section-head">
-        <h3>任务列表</h3>
-        <el-tag v-if="liveTaskId" type="success" size="small" effect="dark">
-          实时跟踪 {{ liveTaskId.slice(0, 8) }}
-        </el-tag>
-      </div>
-      <el-table :data="store.tasks" size="small" empty-text="暂无任务" @row-click="selectTask" highlight-current-row>
-        <el-table-column prop="id" label="ID" width="120" />
-        <el-table-column prop="user_goal" label="目标" />
-        <el-table-column prop="status" label="状态" width="180">
-          <template #default="{ row }">
-            <el-tag :type="statusTag(row.status)" size="small">{{ row.status }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="step_count" label="步数" width="70" />
-      </el-table>
-    </div>
-
-    <!-- Real-time execution trace via SSE -->
-    <div v-if="liveTaskId || events.length" class="panel" style="margin-top: 18px">
-      <div class="section-head">
-        <h3>Agent 执行轨迹 <span class="sub">（SSE 实时）</span></h3>
-        <div>
-          <el-tag size="small" type="info">{{ events.length }} 事件</el-tag>
-          <el-button link size="small" style="margin-left:10px" @click="clearTrace">清空</el-button>
-        </div>
-      </div>
-      <div class="trace">
-        <div v-for="ev in events" :key="ev.event_id" class="trace-row" :class="ev.status">
-          <span class="seq">#{{ ev.sequence }}</span>
-          <span class="badge">{{ ev.event_type }}</span>
-          <span v-if="ev.node" class="node">{{ ev.node }}</span>
-          <span v-if="ev.tool" class="tool">工具: {{ ev.tool }}</span>
-          <span v-if="ev.duration_ms" class="dur">{{ ev.duration_ms }}ms</span>
-          <span class="time">{{ formatTime(ev.timestamp) }}</span>
-        </div>
-        <div v-if="!events.length" class="empty">等待事件流…（创建任务后将实时显示节点与工具调用）</div>
-      </div>
-    </div>
-
-    <div v-if="report" class="panel" style="margin-top: 18px">
-      <h3>执行报告 · {{ report.task_id }}</h3>
-      <el-descriptions :column="2" border size="small">
-        <el-descriptions-item label="状态">{{ report.status }}</el-descriptions-item>
-        <el-descriptions-item label="模式">{{ report.mode }}</el-descriptions-item>
-        <el-descriptions-item label="步数">{{ report.final_report?.steps }}</el-descriptions-item>
-        <el-descriptions-item label="验证通过">{{ report.final_report?.verification_passed }}</el-descriptions-item>
-      </el-descriptions>
-      <h4>候选缺陷位置</h4>
-      <el-table :data="report.final_report?.candidate_locations || []" size="small" empty-text="无">
-        <el-table-column prop="file_path" label="文件" />
-        <el-table-column prop="defect_type" label="类型" />
-        <el-table-column prop="score" label="评分" />
-      </el-table>
-      <h4>补丁审查</h4>
-      <el-table :data="patches" size="small" empty-text="无补丁">
-        <el-table-column prop="patch_hash" label="哈希" width="120" />
-        <el-table-column prop="status" label="状态" width="100" />
-        <el-table-column prop="verified" label="已验证" width="90" />
-        <el-table-column label="操作" width="160">
-          <template #default="{ row }">
-            <el-button link type="success" @click="decide(row.id, 'accept')">接受</el-button>
-            <el-button link type="danger" @click="decide(row.id, 'reject')">拒绝</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-      <div v-if="liveTaskId" style="margin-top:10px">
-        <el-button size="small" type="danger" plain :disabled="terminal" @click="cancel">取消任务</el-button>
-      </div>
-      <pre v-if="report.final_report?.limitations?.length" class="limits">{{ report.final_report.limitations.join('\n') }}</pre>
-    </div>
-  </div>
-</template>
-
 <script setup lang="ts">
-import { reactive, ref, onMounted, onUnmounted } from 'vue'
+import { ref,reactive,computed,onMounted,onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, subscribeTaskEvents, isTerminalEvent } from '@/api'
+import { VideoPlay, Refresh, Document, ArrowRight } from '@element-plus/icons-vue'
+import { api,subscribeTaskEvents,isTerminalEvent } from '@/api'
 import { useAppStore } from '@/stores'
-import type { FinalReport, Patch, AgentEvent } from '@/types'
-
-const store = useAppStore()
-const route = useRoute()
-const form = reactive({ repository_id: '', goal: '', commit: '' })
-const submitting = ref(false)
-const report = ref<{ task_id: string; status: string; mode: string; final_report: FinalReport | null } | null>(null)
-const patches = ref<Patch[]>([])
-const events = ref<AgentEvent[]>([])
-const liveTaskId = ref<string | null>(null)
-const terminal = ref(false)
-let dispose: (() => void) | null = null
-
-onMounted(() => {
-  const rid = route.query.repository_id as string
-  if (rid) form.repository_id = rid
-})
-onUnmounted(() => { if (dispose) dispose() })
-
-function statusTag(status: string) {
-  if (['completed'].includes(status)) return 'success'
-  if (['failed', 'cancelled', 'budget_exceeded', 'interrupted'].includes(status)) return 'danger'
-  if (['running', 'queued', 'waiting_approval'].includes(status)) return 'warning'
-  return 'info'
-}
-
-function formatTime(ts: string) {
-  const d = new Date(ts)
-  return isNaN(d.getTime()) ? ts : d.toLocaleTimeString('zh-CN', { hour12: false })
-}
-
-function clearTrace() { events.value = [] }
-
-async function attachStream(taskId: string) {
-  if (dispose) dispose()
-  liveTaskId.value = taskId
-  terminal.value = false
-  events.value = []
-  dispose = subscribeTaskEvents(
-    taskId,
-    (ev) => {
-      // De-dup by sequence (native reconnect may replay a bounded tail).
-      if (events.value.some(e => e.sequence === ev.sequence)) return
-      events.value.push(ev)
-      if (isTerminalEvent(ev.event_type)) terminal.value = true
-    },
-    () => { /* EventSource auto-reconnects with Last-Event-ID */ },
-  )
-}
-
-async function submit() {
-  submitting.value = true
-  try {
-    // POST now returns immediately (status=created); attach the SSE stream
-    // before the background Agent emits its first event.
-    const task = await api.createTask({ repository_id: form.repository_id, goal: form.goal })
-    await attachStream(task.id)
-    await store.refreshTasks()
-  } finally { submitting.value = false }
-}
-
-async function selectTask(row: { id: string }) {
-  await attachStream(row.id)
-  await refreshResult(row.id)
-}
-
-async function refreshResult(taskId: string) {
-  report.value = await api.taskReport(taskId)
-  patches.value = await api.taskPatches(taskId)
-}
-
-async function decide(id: string, decision: string) {
-  await api.approvePatch(id, decision)
-  if (report.value) await refreshResult(report.value.task_id)
-}
-
-async function cancel() {
-  if (!liveTaskId.value) return
-  await api.cancelTask(liveTaskId.value)
-  await store.refreshTasks()
-}
+import type { AgentEvent,Patch,FinalReport,CodeFile,SourceFile,TestRun } from '@/types'
+import StatusBadge from '@/components/StatusBadge.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import DiffView from '@/components/DiffView.vue'
+import SourceViewer from '@/components/SourceViewer.vue'
+const store=useAppStore(),route=useRoute(),form=reactive({repository_id:'',goal:''})
+const taskId=ref(''),events=ref<AgentEvent[]>([]),patches=ref<Patch[]>([]),tests=ref<TestRun[]>([]),files=ref<CodeFile[]>([]),source=ref<SourceFile|null>(null),report=ref<{task_id:string;status:string;mode:string;final_report:FinalReport|null}|null>(null)
+const tab=ref('task'),sideTab=ref('tasks'),query=ref(''),error=ref(''),busy=ref(false),stream=ref('idle'),selectedPatch=ref('')
+let dispose:(()=>void)|undefined, generation=0,treeGeneration=0
+const active=computed(()=>store.tasks.find(t=>t.id===taskId.value)), terminal=computed(()=>!!active.value&&!['created','queued','running','cancelling','resuming'].includes(active.value.status)), shownTasks=computed(()=>store.tasks.filter(t=>t.user_goal.toLowerCase().includes(query.value.toLowerCase()))),shownFiles=computed(()=>files.value.filter(f=>f.path.toLowerCase().includes(query.value.toLowerCase()))),patch=computed(()=>patches.value.find(p=>p.id===selectedPatch.value)||patches.value[0])
+function merge(ev:AgentEvent){if(!events.value.some(x=>x.event_id===ev.event_id))events.value=[...events.value,ev].sort((a,b)=>a.sequence-b.sequence)}
+async function refresh(id=taskId.value,gen=generation){if(!id)return;try{const [r,p,t]=await Promise.all([api.taskReport(id),api.taskPatches(id),api.taskTests(id)]);if(gen!==generation)return;report.value=r;patches.value=p;tests.value=t;await store.refreshTasks()}catch(e){if(gen===generation)error.value=String(e)}}
+async function tree(id:string){const gen=++treeGeneration;files.value=[];source.value=null;if(!id)return;try{const r=await api.repoTree(id);if(gen===treeGeneration)files.value=r.files}catch(e){if(gen===treeGeneration)error.value=String(e)}}
+async function openFile(f:CodeFile){const gen=treeGeneration;try{const r=await api.repoFile(form.repository_id,f.path);if(gen===treeGeneration){source.value=r;tab.value='source'}}catch(e){error.value=String(e)}}
+async function selectTask(id:string){const gen=++generation;dispose?.();taskId.value=id;events.value=[];report.value=null;patches.value=[];tests.value=[];selectedPatch.value='';error.value='';stream.value='loading';const t=store.tasks.find(x=>x.id===id);if(t){form.repository_id=t.repository_id;void tree(t.repository_id)}try{const historical=await api.eventHistory(id);if(gen!==generation)return;historical.forEach(merge);await refresh(id,gen);if(gen!==generation)return;const done=historical.some(e=>isTerminalEvent(e.event_type))||terminal.value;if(done){stream.value='closed';return}dispose=subscribeTaskEvents(id,ev=>{if(gen!==generation)return;merge(ev);stream.value='live';if(isTerminalEvent(ev.event_type)){dispose?.();stream.value='closed';void refresh(id,gen)}},()=>{if(gen===generation)stream.value='reconnecting'},()=>{if(gen===generation)stream.value='live'});stream.value='connecting'}catch(e){if(gen===generation){error.value=String(e);stream.value='error'}}}
+async function submit(){busy.value=true;error.value='';try{const t=await api.createTask({repository_id:form.repository_id,goal:form.goal});await store.refreshTasks();await selectTask(t.id)}catch(e){error.value=String(e)}finally{busy.value=false}}
+async function cancel(){try{await api.cancelTask(taskId.value);await store.refreshTasks()}catch(e){error.value=String(e)}}
+onMounted(async()=>{await store.refreshRepositories();await store.refreshTasks();if(typeof route.query.repository_id==='string'){form.repository_id=route.query.repository_id;void tree(form.repository_id)}if(typeof route.query.task_id==='string')await selectTask(route.query.task_id)})
+onUnmounted(()=>{generation++;dispose?.()})
+function time(s:string){return new Date(s).toLocaleTimeString('zh-CN',{hour12:false})}
 </script>
-
-<style scoped>
-.section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.section-head h3 { margin: 0; }
-.sub { font-size: 12px; color: #86909c; font-weight: normal; }
-.trace { max-height: 340px; overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 12px; }
-.trace-row { display: flex; gap: 10px; align-items: center; padding: 5px 10px; border-bottom: 1px solid #f2f3f5; }
-.trace-row.ok { border-left: 3px solid #00b42a; }
-.trace-row.error, .trace-row.failed { border-left: 3px solid #f53f3f; }
-.trace-row.pending { border-left: 3px solid #ff7d00; }
-.seq { color: #c9cdd4; width: 46px; }
-.badge { color: #4a7cf7; min-width: 150px; }
-.node { color: #1f2329; }
-.tool { color: #722ed1; }
-.dur { color: #86909c; }
-.time { margin-left: auto; color: #c9cdd4; }
-.empty { padding: 18px; color: #86909c; text-align: center; }
-.limits { white-space: pre-wrap; color: #86909c; font-size: 12px; background: #f7f8fa; padding: 10px; border-radius: 4px; }
-</style>
+<template><div><div class="page-head"><div><div class="eyebrow">AGENT EXECUTION / LIVE WORKSPACE</div><h1>Agent 工作台</h1><p class="subtitle">任务编排、源码证据、验证结果与执行轨迹集中呈现。</p></div><div class="row"><StatusBadge :value="active?.status"/><button class="btn" v-if="taskId" @click="refresh()"><el-icon><Refresh/></el-icon> 刷新报告</button><button v-if="taskId&&!terminal" class="btn danger" @click="cancel">取消任务</button></div></div><div class="notice warn" v-if="store.health?.mode==='mock'">Mock 模式 · 脚本决策与真实工具执行分开记录；内置示例可使用预定义补丁，验证仍须真实沙箱测试；非模型生成。</div><div v-if="error" class="notice error" role="alert">{{error}}</div>
+<div class="workspace"><aside class="panel"><div class="tabs"><button class="tab" :class="{selected:sideTab==='tasks'}" @click="sideTab='tasks';query=''">任务</button><button class="tab" :class="{selected:sideTab==='files'}" @click="sideTab='files';query=''">源码</button></div><div class="panel-body"><input class="search-input" v-model="query" placeholder="筛选…" aria-label="筛选任务或文件"/></div><div v-if="sideTab==='tasks'" class="list"><button class="list-button" :class="{selected:taskId===t.id}" v-for="t in shownTasks" :key="t.id" @click="selectTask(t.id)"><strong>{{t.user_goal}}</strong><StatusBadge :value="t.status"/><small class="mono">{{t.id.slice(0,8)}} · {{t.step_count}} 步</small></button><EmptyState v-if="!shownTasks.length" title="暂无任务"/></div><div v-else class="list"><button class="list-button mono" v-for="f in shownFiles" :key="f.path" @click="openFile(f)"><el-icon><Document/></el-icon> {{f.path}}</button><EmptyState v-if="!shownFiles.length" title="未加载源码"/></div></aside>
+<section class="panel"><div class="tabs"><button v-for="item in [{id:'task',label:'任务'},{id:'source',label:'源码'},{id:'tests',label:'测试'},{id:'diff',label:'补丁 Diff'},{id:'report',label:'报告'}]" :key="item.id" class="tab" :class="{selected:tab===item.id}" @click="tab=item.id">{{item.label}}</button></div>
+<div v-if="tab==='task'" class="panel-body"><div class="row spread"><h2>创建执行任务</h2><span class="pill">LangGraph</span></div><form class="section-gap" @submit.prevent="submit"><div class="field"><label for="task-repo">目标仓库</label><select id="task-repo" v-model="form.repository_id" required @change="tree(form.repository_id)"><option value="">选择仓库</option><option v-for="r in store.repositories" :key="r.id" :value="r.id">{{r.name}}</option></select></div><div class="field"><label for="goal">任务目标</label><textarea id="goal" rows="5" v-model="form.goal" required placeholder="例如：分析边界条件缺陷，收集测试证据并给出候选修复。"/></div><div class="row wrap"><button type="submit" class="btn primary" :disabled="busy||!form.repository_id||!form.goal.trim()"><el-icon><VideoPlay/></el-icon>{{busy?'提交中…':'启动 Agent'}}</button><button type="button" class="btn" @click="form.goal='演示：修复 average 空输入缺陷'">填入示例目标</button></div></form><router-link v-if="!store.repositories.length" to="/repositories" class="btn small section-gap">先导入示例仓库 <el-icon><ArrowRight/></el-icon></router-link><div v-if="active" class="section-gap"><h3>当前任务</h3><div class="kv"><span>任务 ID</span><b class="mono">{{active.id.slice(0,12)}}</b></div><div class="kv"><span>执行模式</span><StatusBadge :value="active.mode"/></div><div class="kv"><span>步数</span><b>{{active.step_count}}</b></div><div class="kv"><span>当前节点</span><b class="mono">{{active.current_step||'—'}}</b></div></div></div>
+<div v-else-if="tab==='source'"><div v-if="source" class="panel-head"><h3 class="mono">{{source.path}}</h3><span class="muted">{{source.line_count}} lines</span></div><SourceViewer v-if="source" :content="source.content"/><EmptyState v-else title="选择源码文件" detail="在左侧切换源码列表。"/></div>
+<div v-else-if="tab==='tests'" class="panel-body"><h2>测试执行记录</h2><div v-for="t in tests" :key="t.id" class="panel section-gap"><div class="panel-head"><b>{{t.phase}}</b><StatusBadge :value="t.collected===0||t.exit_code===null?'unverified':t.exit_code===0?'passed':'failed'"/></div><div class="panel-body"><div class="row wrap"><span>通过 {{t.passed}}</span><span>失败 {{t.failed}}</span><span>跳过 {{t.skipped}}</span><span>收集 {{t.collected}}</span></div><details v-for="c in t.cases" :key="c.nodeid" class="section-gap"><summary class="mono">{{c.outcome}} · {{c.nodeid}}</summary><pre v-if="c.message||c.traceback_text" class="codebox">{{c.traceback_text||c.message}}</pre></details></div></div><EmptyState v-if="!tests.length" title="没有测试执行记录" detail="沙箱不可用或任务未执行测试时，不显示虚假通过结果。"/></div>
+<div v-else-if="tab==='diff'" class="panel-body"><div class="field"><label>候选补丁</label><select v-model="selectedPatch"><option value="">最近记录</option><option v-for="p in patches" :key="p.id" :value="p.id">{{p.patch_hash}} · {{p.status}}</option></select></div><DiffView v-if="patch" :diff="patch.unified_diff"/><EmptyState v-else title="暂无候选补丁"/><router-link v-if="patch" :to="{path:'/patches',query:{task_id:taskId}}" class="btn section-gap">打开补丁审查</router-link></div>
+<div v-else class="panel-body"><h2>执行报告</h2><template v-if="report?.final_report"><div class="kv"><span>验证结果</span><StatusBadge :value="report.final_report.verification_passed"/></div><div v-if="report.final_report.patch_source" class="kv"><span>补丁来源</span><b class="mono">{{report.final_report.patch_source}}</b></div><div class="kv"><span>补丁尝试</span><b>{{report.final_report.patch_attempts}}</b></div><h3 class="section-gap">候选缺陷位置</h3><div v-for="(c,i) in report.final_report.candidate_locations" :key="i" class="kv"><span class="mono">{{c.file_path||c.symbol||'未知位置'}}</span><b>{{c.score??'—'}}</b></div><p v-for="l in report.final_report.limitations" :key="l" class="notice warn section-gap">{{l}}</p></template><EmptyState v-else title="报告尚未生成"/></div></section>
+<aside class="panel trace-panel"><div class="panel-head"><h2>执行轨迹</h2><StatusBadge :value="stream"/></div><div class="panel-body row spread"><span class="muted">SSE · {{events.length}} events</span><span class="mono muted">{{taskId.slice(0,8)||'—'}}</span></div><div class="timeline" aria-live="polite"><details v-for="ev in events" :key="ev.event_id" class="event" :class="{bad:['error','failed'].includes(ev.status),good:['ok','completed'].includes(ev.status)}"><summary><div class="event-meta"><span>#{{ev.sequence}} · {{time(ev.timestamp)}}</span><span>{{ev.duration_ms?ev.duration_ms+'ms':''}}</span></div><span class="event-title">{{ev.event_type.replace(/_/g,' ')}}</span><span class="mono muted">{{ev.tool||ev.node||ev.status}}</span></summary><pre class="codebox">{{JSON.stringify(ev.payload,null,2)}}</pre></details><EmptyState v-if="!events.length" title="等待执行事件" detail="运行任务后展示真实节点与工具轨迹。"/></div></aside></div></div></template>

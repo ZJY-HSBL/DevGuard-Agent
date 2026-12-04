@@ -1,73 +1,19 @@
-<template>
-  <el-container class="app-shell">
-    <el-aside width="220px" class="sidebar">
-      <div class="brand">
-        <span class="brand-mark">DG</span>
-        <span>DevGuard-Agent</span>
-      </div>
-      <el-menu :default-active="$route.path" router class="side-menu">
-        <el-menu-item index="/">
-          <span>项目总览</span>
-        </el-menu-item>
-        <el-menu-item index="/repositories">
-          <span>仓库管理</span>
-        </el-menu-item>
-        <el-menu-item index="/tasks">
-          <span>任务工作台</span>
-        </el-menu-item>
-      </el-menu>
-      <div class="side-footer">
-        <span class="mode-badge" :class="store.health?.mode">
-          {{ store.health?.mode === 'real' ? '真实模型' : 'Mock 模式' }}
-        </span>
-        <span class="version">v{{ store.health?.version || '--' }}</span>
-      </div>
-    </el-aside>
-    <el-container>
-      <el-header class="topbar">
-        <span class="page-title">{{ $route.meta.title }}</span>
-        <el-button size="small" @click="store.refreshAll()" :loading="store.loading">刷新</el-button>
-      </el-header>
-      <el-main class="main-content">
-        <el-alert v-if="store.error" :title="store.error" type="error" show-icon class="mb" />
-        <router-view />
-      </el-main>
-    </el-container>
-  </el-container>
-</template>
-
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { Grid, FolderOpened, Operation, Document, CircleCheck, EditPen, Collection, DataAnalysis, Tickets, Setting, Refresh, Sunny, Moon, Lock } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores'
-
-const store = useAppStore()
-onMounted(() => store.refreshAll())
+import StatusBadge from '@/components/StatusBadge.vue'
+import './styles/workspace.css'
+const store = useAppStore(), route = useRoute()
+const theme = ref(localStorage.getItem('devguard-theme') === 'light' ? 'light' : 'dark')
+watch(theme, v => { document.documentElement.dataset.theme=v; document.documentElement.classList.toggle('dark',v==='dark'); localStorage.setItem('devguard-theme',v) }, {immediate:true})
+const groups = [ { name:'WORKSPACE', items:[{to:'/',label:'项目总览',icon:Grid},{to:'/repositories',label:'仓库管理',icon:FolderOpened},{to:'/tasks',label:'Agent 工作台',icon:Operation}] }, {name:'ENGINEERING', items:[{to:'/code',label:'代码浏览',icon:Document},{to:'/tests',label:'测试中心',icon:CircleCheck},{to:'/patches',label:'补丁审查',icon:EditPen},{to:'/knowledge',label:'知识检索',icon:Collection},{to:'/benchmarks',label:'算法评测',icon:DataAnalysis}]}, {name:'SYSTEM',items:[{to:'/logs',label:'执行日志',icon:Tickets},{to:'/settings',label:'系统设置',icon:Setting}]} ]
+onMounted(()=>store.refreshAll())
 </script>
-
-<style>
-:root { --bg: #f5f7fa; --panel: #ffffff; --border: #e4e7ed; }
-* { box-sizing: border-box; }
-body { margin: 0; font-family: -apple-system, 'Segoe UI', sans-serif; background: var(--bg); color: #1f2329; }
-.app-shell { min-height: 100vh; }
-.sidebar { background: #1d2129; color: #fff; display: flex; flex-direction: column; }
-.brand { display: flex; align-items: center; gap: 10px; padding: 20px 18px; font-weight: 600; border-bottom: 1px solid #2a2e37; }
-.brand-mark { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; background: #4a7cf7; border-radius: 6px; font-size: 13px; }
-.side-menu { flex: 1; background: transparent; border-right: none; }
-.side-menu .el-menu-item { color: #c9cdd4; }
-.side-menu .el-menu-item.is-active { background: #2a3140; color: #fff; }
-.side-footer { padding: 16px 18px; border-top: 1px solid #2a2e37; display: flex; flex-direction: column; gap: 8px; }
-.mode-badge { font-size: 12px; padding: 3px 8px; border-radius: 4px; align-self: flex-start; }
-.mode-badge.mock { background: #7a5c00; color: #ffd666; }
-.mode-badge.real { background: #135200; color: #95de64; }
-.version { font-size: 11px; color: #86909c; }
-.topbar { background: var(--panel); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
-.page-title { font-size: 16px; font-weight: 600; }
-.main-content { padding: 20px; }
-.mb { margin-bottom: 16px; }
-.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 18px; }
-.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
-.stat-card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 18px; }
-.stat-value { font-size: 28px; font-weight: 700; }
-.stat-label { font-size: 12px; color: #86909c; margin-top: 6px; }
-.ok { color: #00b42a; }.bad { color: #f53f3f; }
-</style>
+<template>
+<div class="shell"><aside class="rail"><router-link to="/" class="brand"><span class="brandmark"><el-icon><Lock/></el-icon></span><div><strong>DevGuard</strong><small>AGENT WORKSPACE</small></div></router-link>
+  <div v-for="g in groups" :key="g.name"><div class="nav-label">{{g.name}}</div><nav class="nav-group"><router-link v-for="item in g.items" :key="item.to" :to="item.to" class="nav-link"><el-icon><component :is="item.icon" /></el-icon>{{item.label}}</router-link></nav></div>
+  <div class="rail-foot"><div class="row spread"><span class="muted">Runtime</span><StatusBadge :value="store.health?.provider_mode || store.health?.mode"/></div><div class="footer-note">本地开发工作区 · {{store.health?.version ? 'v'+store.health.version : '未连接'}}</div></div>
+</aside><main class="main-shell"><header class="topbar"><div class="crumb">Workspace <span class="muted">/</span> <b>{{route.meta.title}}</b></div><div class="row"><span class="row hide-small muted"><span class="dot" :style="{color:store.health?'var(--green)':'var(--amber)'}"></span>{{store.health?'API 在线':'API 未连接'}}</span><StatusBadge :value="store.health?.provider_mode || store.health?.mode"/><button class="btn icon ghost" title="刷新数据" aria-label="刷新数据" @click="store.refreshAll()" :disabled="store.loading"><el-icon><Refresh/></el-icon></button><button class="btn icon ghost" title="切换主题" aria-label="切换主题" @click="theme=theme==='dark'?'light':'dark'"><el-icon><component :is="theme==='dark'?Sunny:Moon"/></el-icon></button></div></header><div class="content"><div v-if="store.error" class="notice error row spread"><span>{{store.error}}</span><button class="btn small" @click="store.refreshAll()">重试</button></div><router-view/></div></main></div>
+</template>

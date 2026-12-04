@@ -59,9 +59,10 @@ try:
         "stdout": proc.stdout[-200000:],
         "stderr": proc.stderr[-200000:],
         "junit_exists": out.exists(),
+        "timed_out": False,
     }
 except subprocess.TimeoutExpired as e:
-    payload = {"exit_code": None, "stdout": "", "stderr": "TIMEOUT", "junit_exists": False,
+    payload = {"exit_code": None, "stdout": "", "stderr": "TIMEOUT", "junit_exists": False, "timed_out": True,
                "timeout_stdout": (e.stdout or b"")[-50000:].decode(errors="replace")}
 (result_dir / "result.json").write_text(json.dumps(payload))
 '''
@@ -204,8 +205,12 @@ class DockerSandbox:
             if result_file.exists():
                 try:
                     payload = json.loads(result_file.read_text(encoding="utf-8"))
-                    if rc is None:
+                    # The wrapper itself exits 0 even when pytest fails.
+                    # Preserve container startup/transport errors; otherwise
+                    # use the actual pytest exit status, not wrapper status.
+                    if rc == 0 and not timed_out:
                         rc = payload.get("exit_code")
+                    timed_out = timed_out or bool(payload.get("timed_out"))
                     stdout = payload.get("stdout", stdout)
                     stderr = payload.get("stderr", stderr) or payload.get("timeout_stdout", stderr)
                     if payload.get("junit_exists"):

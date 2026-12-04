@@ -27,6 +27,7 @@ class VerificationReport:
     new_failures: list[str] = field(default_factory=list)
     fixed_failures: list[str] = field(default_factory=list)
     note: str = ""
+    after_exit_code: int | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -40,7 +41,8 @@ class VerificationReport:
             } if self.baseline else None,
             "after": {
                 "collected": self.after.collected, "passed": self.after.passed,
-                "failed": self.after.failed,
+                "failed": self.after.failed, "skipped": self.after.skipped,
+                "exit_code": self.after_exit_code, "cases": self.after.cases,
             } if self.after else None,
             "note": self.note,
         }
@@ -92,45 +94,53 @@ class PatchVerifier:
         report.checks.append({"name": "assertions_not_weakened", "passed": no_weaken,
                               "detail": f"before={assert_count_before}, after={assert_count_after}"})
 
-        # 3 & 4. Run tests on patched workspace, compare to baseline.
-        result, after = self.runner.run(workspace)
-        report.baseline = baseline
-        report.after = after
-        has_tests = after.has_tests
-        report.checks.append({"name": "tests_collected", "passed": has_tests,
-                              "detail": f"collected={after.collected}"})
-        if not has_tests:
-            report.note = "no tests collected; cannot verify"
+        # Require identical protected tests, not merely equal assertion counts.
+        unchanged = test_files_before == test_files_after
+        report.checks.append({"name": "protected_tests_unchanged", "passed": unchanged})
+        if not unchanged:
+            report.note = "protected tests changed"
+            self.engine.rollback(workspace)
             return report
 
+        try:
+            result, after = self.runner.run(workspace)
+        except Exception:
+            self.engine.rollback(workspace)
+            raise
+        report.baseline = baseline
+        report.after = after
+        report.after_exit_code = result.exit_code
+        valid_run = after.has_tests and not result.timed_out and result.exit_code in (0, 1)
+        report.checks.append({"name": "tests_collected", "passed": after.has_tests,
+                              "detail": f"collected={after.collected}"})
+        report.checks.append({"name": "test_run_valid", "passed": valid_run})
+
         before_failed = set(baseline.failed_ids)
+        before_passed = set(baseline.passed_ids)
+        after_passed = set(after.passed_ids)
         after_failed = set(after.failed_ids)
         report.new_failures = sorted(after_failed - before_failed)
-        report.fixed_failures = sorted(before_failed - after_failed)
-        no_regression = len(report.new_failures) == 0
-        report.checks.append({"name": "no_new_failures", "passed": no_regression,
-                              "detail": f"new={report.new_failures}"})
-
-        # A patch must fix at least one previously failing test OR all were passing
-        # and none regressed (regression-prevention patch).
-        fixes_something = len(report.fixed_failures) > 0
-        all_passed_before = baseline.failed == 0 and baseline.errors == 0
-        meaningful = fixes_something or all_passed_before
+        # A missing or skipped failure is not a fix. Every previously passing
+        # test must still pass, even if it disappeared from collection.
+        report.fixed_failures = sorted(before_failed & after_passed)
+        preserved = before_passed <= after_passed
+        report.checks.append({"name": "original_passes_preserved", "passed": preserved})
+        report.checks.append({"name": "no_new_failures", "passed": not report.new_failures})
+        meaningful = bool(before_failed) and before_failed <= after_passed
         report.checks.append({"name": "meaningful_change", "passed": meaningful,
                               "detail": f"fixed={report.fixed_failures}"})
-
-        # 9. Independent verification evidence: unavailable in this phase.
-        report.checks.append({
-            "name": "independent_verification", "passed": False,
-            "detail": "no independent hidden test set available (see docs/EVALUATION.md)",
-        })
-        report.note = ("candidate patch passes available verification; independent "
-                       "verification evidence insufficient — cannot claim defect fully resolved")
-
-        # Overall: all blocking checks pass EXCEPT independent verification,
-        # which is reported separately as a limitation rather than a hard failure.
+        report.checks.append({"name": "all_tests_pass", "passed": result.exit_code == 0
+                              and after.failed == 0 and after.errors == 0})
+        report.checks.append({"name": "independent_verification", "passed": False,
+                              "detail": "no independent hidden test set used for this candidate"})
         blocking = [c for c in report.checks if c["name"] != "independent_verification"]
         report.passed = all(c["passed"] for c in blocking)
+        if report.passed:
+            report.note = "passed available tests; independent verification not performed"
+        else:
+            restored = self.engine.rollback(workspace)
+            report.checks.append({"name": "rollback_verified", "passed": restored})
+            report.note = "candidate rejected; isolated workspace rollback " + ("verified" if restored else "failed")
         logger.info("patch_verified", passed=report.passed,
                     new_failures=len(report.new_failures), fixed=len(report.fixed_failures))
         return report

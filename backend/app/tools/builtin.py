@@ -164,6 +164,7 @@ def build_registry(settings: Settings, test_runner=None, retrieval_service=None)
             "collected": norm.collected,
             "passed": norm.passed,
             "failed": norm.failed,
+            "errors": norm.errors,
             "skipped": norm.skipped,
             "has_tests": norm.has_tests,
             "passed_ids": norm.passed_ids,

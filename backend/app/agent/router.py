@@ -29,6 +29,14 @@ def budget_exceeded(state: AgentState) -> bool:
     return False
 
 
+def has_verified_candidate(state: AgentState) -> bool:
+    patch = state.get("current_patch") or {}
+    results = state.get("verification_results") or []
+    return bool(patch.get("unified_diff") and patch.get("patch_hash") and results
+                and results[-1].get("engine_invoked") and results[-1].get("passed")
+                and results[-1].get("patch_hash") == patch["patch_hash"])
+
+
 def route_after_init(state: AgentState) -> NodeName:
     if state.get("task_status") in ("cancelled", "failed"):
         return "__end__"
@@ -63,6 +71,8 @@ def route_after_action(state: AgentState) -> NodeName:
         "human_review": "human_review",
         "finalize_task": "finalize_task",
     }
+    if action == "human_review" and not has_verified_candidate(state):
+        return "recover_from_failure"
     if action in mapping:
         return mapping[action]
     # Any tool-bearing action executes then observes.
@@ -83,6 +93,8 @@ def route_after_observe(state: AgentState) -> NodeName:
     data = latest.get("data", {})
     # Baseline/test evidence collected -> localize.
     if latest.get("tool_name") in ("run_baseline_tests", "run_targeted_tests") or data.get("failed_ids"):
+        if not any(c.get("type") == "code_hit" for c in state.get("retrieved_context") or []):
+            return "select_action"
         return "localize_fault"
     if (state.get("pending_action") or {}).get("action") == "generate_patch":
         return "generate_patch"
@@ -104,8 +116,7 @@ def route_after_verify(state: AgentState) -> NodeName:
     results = state.get("verification_results") or []
     if not results:
         return "recover_from_failure"
-    latest = results[-1]
-    if latest.get("passed"):
+    if has_verified_candidate(state):
         # Verified patches still require human approval before export.
         return "human_review"
     return "recover_from_failure"
@@ -120,7 +131,7 @@ def route_after_recover(state: AgentState) -> NodeName:
     if action == "terminate":
         return "finalize_task"
     if action == "request_confirmation":
-        return "human_review"
+        return "human_review" if has_verified_candidate(state) else "finalize_task"
     return "select_action"
 
 
@@ -133,7 +144,7 @@ def route_after_replan(state: AgentState) -> NodeName:
 def route_after_review(state: AgentState) -> NodeName:
     status = state.get("approval_status", "pending")
     if status == "rejected":
-        return "recover_from_failure"
+        return "finalize_task"
     if status == "approved":
         return "finalize_task"
     # pending -> wait (interrupt); graph will resume externally

@@ -24,6 +24,7 @@ export const useAppStore = defineStore('app', () => {
     finally { loading.value = false }
   }
   async function refreshAll() {
+    error.value = null
     await Promise.all([refreshHealth(), refreshRepositories(), refreshTasks()])
   }
   return { health, repositories, tasks, error, loading, refreshHealth, refreshRepositories, refreshTasks, refreshAll }

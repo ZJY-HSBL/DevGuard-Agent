@@ -12,8 +12,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # Pinned versions — verified against PyPI during development.
 RUN pip install --no-cache-dir \
-      --index-url https://mirrors.tencent.com/pypi/simple/ \
-      --trusted-host mirrors.tencent.com \
       "pytest==9.0.1" "pytest-cov==7.0.0" "coverage==7.18.0"
 
 # Run as an unprivileged user by default (defence in depth; also enforced via --user).

@@ -4,25 +4,22 @@ SECURITY:
 - Paths in diffs are normalized and confined to the workspace.
 - No patch is applied to the original repository; only to an isolated task copy.
 - Syntax is checked with ast.parse (never import/exec).
-- Application is idempotent (tracked by patch hash + marker).
+- Exact hunk offsets and context are required; stale candidates fail closed.
 """
 
 from __future__ import annotations
 
 import ast
-import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.core.config import Settings
 from app.core.logging import get_logger
-from app.core.security import SecurityError, content_hash
+from app.core.security import PathPolicy, SecurityError, content_hash
+from app.repair.strict_diff import apply_hunks, parse_edits
 
 logger = get_logger("patch_engine")
-
-_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-_FILE_RE = re.compile(r"^(?:\+\+\+|---) ([^\t]+)")
 
 
 class PatchError(Exception):
@@ -78,77 +75,40 @@ def parse_unified_diff(diff: str) -> dict[str, list[tuple[str, str]]]:
     return files
 
 
+def _preview(diff: str, workspace: Path) -> dict[str, str]:
+    changes: dict[str, str] = {}
+    policy = PathPolicy(workspace=workspace.resolve())
+    for path, hunks in parse_edits(diff).items():
+        target = policy.resolve_safe(path)
+        parts = Path(path).parts
+        if target.suffix != ".py" or any(part.startswith(".") for part in parts):
+            raise ValueError(f"non-python or hidden target not allowed: {path}")
+        if (any(part.lower() in {"test", "tests"} for part in parts[:-1])
+                or target.name.startswith("test_") or target.name.endswith("_test.py")
+                or target.name == "conftest.py"):
+            raise ValueError(f"protected test/config target: {path}")
+        if not target.is_file() or target.stat().st_size > 2_000_000:
+            raise ValueError(f"missing or oversized target: {path}")
+        updated = apply_hunks(target.read_text(encoding="utf-8"), hunks)
+        ast.parse(updated)
+        changes[path] = updated
+    return changes
+
+
 def validate_patch(diff: str, workspace: Path, settings: Settings) -> PatchValidation:
-    """Validate patch format, paths and syntax without applying."""
-    errors: list[str] = []
-    if not diff.strip():
-        return PatchValidation(False, ["empty patch"])
-    parsed = parse_unified_diff(diff)
-    if not parsed:
-        return PatchValidation(False, ["no file sections found in diff"])
-
-    root = workspace.resolve()
-    for path, lines in parsed.items():
-        # Path safety: reject absolute / traversal / non-python targets.
-        try:
-            target = PathPolicyLike.resolve(root, path)
-        except SecurityError as exc:
-            errors.append(str(exc))
-            continue
-        if not path.endswith(".py"):
-            errors.append(f"non-python target not allowed: {path}")
-        # Syntax check: reconstruct resulting file text and ast.parse it.
-        if target.exists():
-            original = target.read_text(encoding="utf-8", errors="replace")
-            result_text = _apply_lines(original, lines)
-            try:
-                ast.parse(result_text)
-            except SyntaxError as exc:
-                errors.append(f"syntax error after patch in {path}: {exc.msg} (line {exc.lineno})")
-
-    return PatchValidation(len(errors) == 0, errors, list(parsed.keys()))
+    """Validate every edit before any write; reject unsupported patch forms."""
+    try:
+        changes = _preview(diff, workspace)
+    except (ValueError, OSError, SecurityError, SyntaxError) as exc:
+        label = "syntax error: " if isinstance(exc, SyntaxError) else ""
+        return PatchValidation(False, [label + str(exc)])
+    return PatchValidation(True, affected_files=list(changes))
 
 
 class PathPolicyLike:
     @staticmethod
     def resolve(root: Path, path: str) -> Path:
-        from pathlib import PurePosixPath
-
-        pure = PurePosixPath(path)
-        if path.startswith("/") or ".." in pure.parts or "\\" in path:
-            raise SecurityError(f"unsafe patch path: {path!r}")
-        target = (root / path).resolve()
-        try:
-            target.relative_to(root)
-        except ValueError as exc:
-            raise SecurityError(f"patch path escapes workspace: {path}") from exc
-        return target
-
-
-def _apply_lines(original: str, ops: list[tuple[str, str]]) -> str:
-    """Apply +/-/context ops using a simple line-matching algorithm.
-
-    This resolves each '-' by matching it against the original text in order,
-    and inserts '+' at that position. Context lines advance the cursor.
-    """
-    lines = original.splitlines(keepends=False)
-    result: list[str] = []
-    cursor = 0
-    for op, text in ops:
-        if op == " ":
-            if cursor < len(lines) and lines[cursor] == text:
-                result.append(lines[cursor])
-                cursor += 1
-            else:
-                result.append(text)
-        elif op == "-":
-            if cursor < len(lines) and lines[cursor] == text:
-                cursor += 1  # remove
-            # else: can't find exact line; skip silently (best effort)
-        elif op == "+":
-            result.append(text)
-    result.extend(lines[cursor:])
-    return "\n".join(result) + ("\n" if original.endswith("\n") else "")
+        return PathPolicy(workspace=root).resolve_safe(path)
 
 
 class PatchEngine:
@@ -165,7 +125,7 @@ class PatchEngine:
         if workspace.exists():
             shutil.rmtree(workspace)
         shutil.copytree(
-            source, workspace,
+            source, workspace, symlinks=True,
             ignore=shutil.ignore_patterns(".venv", "node_modules", "__pycache__", ".pytest_cache"),
         )
         return workspace
@@ -175,28 +135,22 @@ class PatchEngine:
         if not validation.valid:
             return ApplyResult(False, workspace, None, "; ".join(validation.errors))
 
-        parsed = parse_unified_diff(diff)
+        try:
+            changes = _preview(diff, workspace)
+        except (ValueError, OSError, SecurityError, SyntaxError) as exc:
+            return ApplyResult(False, workspace, None, str(exc))
         backup = workspace.parent / f".{workspace.name}.backup"
         if backup.exists():
             shutil.rmtree(backup)
-        shutil.copytree(workspace, backup)
-
+        shutil.copytree(workspace, backup, symlinks=True)
         changed: list[str] = []
-        for path, ops in parsed.items():
-            target = PathPolicyLike.resolve(workspace, path)
-            if not target.exists():
-                # Allow creating new files only when all ops are additions.
-                if all(op == "+" for op, _ in ops):
-                    content = "\n".join(text for _, text in ops) + "\n"
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(content, encoding="utf-8")
-                    changed.append(path)
-                    continue
-                return ApplyResult(False, workspace, backup, f"target file missing: {path}")
-            original = target.read_text(encoding="utf-8", errors="replace")
-            new_text = _apply_lines(original, ops)
-            target.write_text(new_text, encoding="utf-8")
-            changed.append(path)
+        try:
+            for path, content in changes.items():
+                PathPolicyLike.resolve(workspace, path).write_text(content, encoding="utf-8")
+                changed.append(path)
+        except (OSError, SecurityError) as exc:
+            self.rollback(workspace)
+            return ApplyResult(False, workspace, None, str(exc))
         logger.info("patch_applied", files=changed, hash=content_hash(diff)[:12])
         return ApplyResult(True, workspace, backup, "applied", changed)
 
@@ -207,7 +161,7 @@ class PatchEngine:
             logger.warning("rollback_backup_missing", workspace=str(workspace))
             return False
         shutil.rmtree(workspace)
-        shutil.copytree(backup, workspace)
+        shutil.copytree(backup, workspace, symlinks=True)
         restored = content_hash(_tree_digest(workspace)) == content_hash(_tree_digest(backup))
         logger.info("patch_rolled_back", verified=restored)
         shutil.rmtree(backup, ignore_errors=True)
@@ -220,7 +174,10 @@ def _tree_digest(root: Path) -> str:
 
     h = hashlib.sha256()
     for f in sorted(root.rglob("*")):
-        if f.is_file():
+        if f.is_symlink():
+            h.update(f.relative_to(root).as_posix().encode())
+            h.update(str(f.readlink()).encode())
+        elif f.is_file():
             rel = f.relative_to(root).as_posix()
             h.update(rel.encode())
             h.update(f.read_bytes())

@@ -1,4 +1,4 @@
-import type { Health, Repository, Task, Patch, FinalReport, AgentEvent } from '@/types'
+import type { Health, Repository, Task, Patch, FinalReport, AgentEvent, CodeFile, SourceFile, TestRun, RuntimeSettings, BenchmarkRun } from '@/types'
 
 const BASE = '/api/v1'
 
@@ -19,7 +19,13 @@ export const api = {
   listRepositories: () => request<Repository[]>('/repositories'),
   importRepository: (data: { name: string; source_type: string; source_uri: string; commit?: string }) =>
     request<Repository>('/repositories', { method: 'POST', body: JSON.stringify(data) }),
-  repoTree: (id: string) => request<{ repository_id: string; files: unknown[] }>(`/repositories/${id}/tree`),
+  repoTree: (id: string) => request<{ repository_id: string; files: CodeFile[] }>(`/repositories/${id}/tree`),
+  importDemo: () => request<Repository>('/repositories/demo', {method:'POST'}),
+  repoFile: (id:string,path:string) => request<SourceFile>(`/repositories/${id}/file?path=${encodeURIComponent(path)}`),
+  repoSummary: (id:string) => request<Record<string,unknown>>(`/repositories/${id}/summary`),
+  taskTests: (id:string) => request<TestRun[]>(`/tasks/${id}/tests`),
+  settings: () => request<RuntimeSettings>('/settings/runtime'),
+  benchmarkRuns: () => request<BenchmarkRun[]>('/benchmarks/runs'),
   listTasks: () => request<Task[]>('/tasks'),
   createTask: (data: { repository_id: string; goal: string; commit?: string }) =>
     request<Task>('/tasks', { method: 'POST', body: JSON.stringify(data) }),
@@ -46,9 +52,11 @@ export function subscribeTaskEvents(
   taskId: string,
   onEvent: (event: AgentEvent) => void,
   onError?: (err: Event) => void,
+  onOpen?: () => void,
 ): () => void {
   const url = `${BASE}/tasks/${encodeURIComponent(taskId)}/events`
   const source = new EventSource(url)
+  source.onopen = () => onOpen?.()
   source.onmessage = (msg) => {
     try {
       onEvent(JSON.parse(msg.data) as AgentEvent)
@@ -63,5 +71,5 @@ export function subscribeTaskEvents(
 }
 
 export function isTerminalEvent(eventType: string): boolean {
-  return ['task_completed', 'task_failed', 'task_cancelled', 'task_budget_exceeded'].includes(eventType)
+  return ['task_completed', 'task_failed', 'task_cancelled', 'task_budget_exceeded', 'approval_required'].includes(eventType)
 }

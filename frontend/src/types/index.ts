@@ -2,6 +2,7 @@ export interface Health {
   status: string
   version: string
   mode: 'mock' | 'real'
+  provider_mode?: string
   docker_available: boolean
   database_ok: boolean
 }
@@ -35,6 +36,7 @@ export interface Patch {
   status: string
   verified: boolean
   unified_diff: string
+  rationale?: string | null
   created_at: string
 }
 
@@ -42,6 +44,7 @@ export interface FinalReport {
   task_id: string
   goal: string
   candidate_locations: Array<Record<string, unknown>>
+  patch_source?: string
   patch_attempts: number
   verification_passed: boolean
   approval: string
@@ -63,3 +66,8 @@ export interface AgentEvent {
   duration_ms: number
   payload: Record<string, unknown>
 }
+export interface CodeFile { path:string; is_test:boolean; loc:number; symbols:{name:string;kind:string;line:number}[] }
+export interface SourceFile { path:string; content:string; line_count:number }
+export interface TestRun { id:string; phase:string; exit_code:number|null; collected:number; passed:number; failed:number; skipped:number; duration_ms:number|null; cases:{nodeid:string;outcome:string;message:string|null;traceback_text:string|null}[] }
+export interface RuntimeSettings { provider_mode:string; provider:string; model:string; configured:boolean; timeout_seconds:number; retrieval_top_k:number; embedding_model:string; embedding_enabled:boolean; max_agent_steps:number; max_tool_calls:number; max_patch_attempts:number; task_timeout_seconds:number; token_budget:number|null; checkpoint_persistent:boolean }
+export interface BenchmarkRun { id:string; mode:string; metrics:Record<string,{tasks:number;repair_success_rate:number;top1_accuracy:number;mrr:number;avg_tool_calls:number}> }

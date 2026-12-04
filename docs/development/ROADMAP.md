@@ -1,5 +1,8 @@
 # ROADMAP — 开发路线图
 
+> 2026-12-04 update: remote base snapshot `268a756` was uploaded successfully; historical references below to remote `9094e92` are superseded. New workspace stage source changes are documented in [UI_WORKSPACE_STAGE.md](UI_WORKSPACE_STAGE.md). Ten UI routes implemented; full build/CI/E2E pending. Real models intentionally deferred. Older test results below are historical.
+
+
 | Phase | 目标 | 状态 | 验收 |
 |---|---|---|---|
 | 0 | 仓库检查与初始化 | ✅ 完成 | 确认仓库/权限/环境/依赖版本 |

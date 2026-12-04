@@ -19,7 +19,7 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.events import EventBus
@@ -36,18 +36,19 @@ _TRANSITIONS: dict[str, set[str]] = {
     "created": {"queued", "cancelled"},
     "queued": {"running", "cancelled"},
     "running": {"completed", "failed", "cancelled", "cancelling",
-                "budget_exceeded", "waiting_approval"},
+                "budget_exceeded", "waiting_approval", "completed_with_caveats"},
     "waiting_approval": {"running", "cancelled", "completed"},
     "cancelling": {"cancelled"},
     # terminal:
     "completed": set(),
+    "completed_with_caveats": set(),
     "failed": set(),
     "cancelled": set(),
     "budget_exceeded": set(),
     "interrupted": set(),
 }
 
-_TERMINAL = {"completed", "failed", "cancelled", "budget_exceeded", "interrupted"}
+_TERMINAL = {"completed", "completed_with_caveats", "failed", "cancelled", "budget_exceeded", "interrupted"}
 
 
 class InvalidTransition(Exception):
@@ -143,6 +144,7 @@ class TaskManager:
                 base_commit=task.base_commit,
                 goal=task.user_goal,
                 thread_id=task.thread_id,
+                emit_terminal=False,
             )
         finally:
             # Release the persistent checkpointer DB connection; otherwise
@@ -156,14 +158,16 @@ class TaskManager:
         target = result.get("task_status", "completed")
         if not can_transition(task.status, target):
             target = "completed" if target not in _TERMINAL else target
-        task.status = target
-        task.current_step = result.get("current_step")
-        task.step_count = result.get("step_count", 0)
-        task.token_usage = result.get("token_usage", 0)
-        task.error_info = result.get("error_info")
-        task.final_report = result.get("final_report")
-        task.finished_at = datetime.now(timezone.utc)
+        await svc.persist_result(session, task, result, status=target)
         await session.commit()
+        # UI reads reports immediately after the final SSE event; publish only
+        # after the report, tests and patches have committed.
+        event_type = {
+            "failed": "task_failed", "cancelled": "task_cancelled",
+            "budget_exceeded": "task_budget_exceeded", "waiting_approval": "approval_required",
+        }.get(target, "task_completed")
+        await self.event_bus.publish(task.id, event_type, status=target,
+                                     payload={"steps": task.step_count})
         logger.info("task_finished", task_id=task.id, status=task.status)
 
     @staticmethod
@@ -187,16 +191,26 @@ class TaskManager:
             task = await session.get(Task, task_id)
             if task is None or self._is_terminal(task.status):
                 return False
-            self._cancel_flags.add(task_id)
             bg = self._tasks.get(task_id)
-            if bg is not None and can_transition(task.status, "cancelling"):
-                task.status = "cancelling"
-                await session.commit()
+            active = bg is not None and can_transition(task.status, "cancelling")
+            if not active and not can_transition(task.status, "cancelled"):
+                return False
+            target = "cancelling" if active else "cancelled"
+            values: dict[str, Any] = {"status": target}
+            if not active:
+                values["finished_at"] = datetime.now(timezone.utc)
+            updated = await session.execute(update(Task).where(
+                Task.id == task_id, Task.status == task.status
+            ).values(**values))
+            if getattr(updated, "rowcount", 0) != 1:
+                await session.rollback()
+                return False
+            self._cancel_flags.add(task_id)
+            await session.commit()
+            if active and bg is not None:
                 bg.cancel()
-            elif can_transition(task.status, "cancelled"):
-                task.status = "cancelled"
-                task.finished_at = datetime.now(timezone.utc)
-                await session.commit()
+            else:
+                self._cancel_flags.discard(task_id)
                 await self.event_bus.publish(task_id, "task_cancelled", status="cancelled")
         return True
 
@@ -207,8 +221,8 @@ class TaskManager:
         async with factory() as session:
             result = await session.execute(select(Task))
             for task in result.scalars().all():
-                if task.status in {"created", "queued", "running", "waiting_approval",
-                                   "cancelling", "paused", "resuming"}:
+                if (task.status in {"created", "queued", "running", "cancelling", "paused", "resuming"}
+                        or (task.status == "waiting_approval" and not self.settings.checkpoint_persistent)):
                     task.status = "interrupted"
                     task.error_info = "interrupted by service restart"
                     task.finished_at = datetime.now(timezone.utc)

@@ -40,7 +40,7 @@ def make_execute_tool(registry: ToolRegistry, repo_path_getter):
                 RunTestsInput, RetrieveContextInput,
             )
             if needs_repo:
-                args.setdefault("repo_path", repo_path)
+                args["repo_path"] = repo_path
             raw = await registry.execute(tool_name, args)
             result = {
                 "success": raw.success,
@@ -135,16 +135,6 @@ def localize_fault(state: AgentState) -> dict[str, Any]:
             "uncertainty": round(1.0 - score, 4),
         })
 
-    # If retrieval produced nothing, fall back to the AST symbols of test-adjacent files.
-    if not candidates and failed_ids:
-        candidates.append({
-            "file_path": failed_ids[0].split("::")[0] + ".py",
-            "symbol": failed_ids[0].split("::")[-1],
-            "start_line": None, "end_line": None,
-            "defect_type": "unknown",
-            "evidence": {"E": 1.0, "R": 0.0, "T": 1.0, "A": 0.0},
-            "score": 0.6, "uncertainty": 0.4,
-        })
     candidates.sort(key=lambda c: c["score"], reverse=True)
     logger.info("fault_localized", candidates=len(candidates))
     return {
@@ -184,25 +174,33 @@ def make_generate_patch(provider: LLMProvider):
 
         locations = state.get("candidate_locations") or []
         top = locations[0] if locations else {}
-        # In mock mode we do NOT fabricate a real patch. We record a candidate
-        # with an empty diff and mark it as unverified, so verification fails safely.
-        response = await provider.generate(
-            "You generate minimal unified diffs.",
-            PATCH_GENERATION_PROMPT + "\nCANDIDATE: " + json.dumps(top, ensure_ascii=False),
-        )
-        parsed = response.parsed or {}
+        from app.providers.demo_fixture import demo_patch
+
+        fixture = (demo_patch(state.get("user_goal", ""), Path(state.get("repo_path", "")),
+                              state.get("baseline_tests") or {})
+                   if state.get("mode") == "mock" else None)
+        response = None
+        if fixture is not None:
+            parsed = fixture
+        else:
+            response = await provider.generate(
+                "You generate minimal unified diffs.",
+                PATCH_GENERATION_PROMPT + "\nCANDIDATE: " + json.dumps(top, ensure_ascii=False),
+            )
+            parsed = response.parsed or {}
         diff = parsed.get("unified_diff", "") if isinstance(parsed, dict) else ""
         patch = {
             "unified_diff": diff,
             "rationale": parsed.get("rationale", "") if isinstance(parsed, dict) else "",
             "target_files": parsed.get("target_files", []) if isinstance(parsed, dict) else [],
             "patch_hash": content_hash(diff)[:16],
-            "source": "mock" if (state.get("mode") == "mock") else "llm",
+            "source": "scripted_fixture" if fixture is not None else (
+                "mock" if state.get("mode") == "mock" else "llm"),
         }
         return {
             "current_patch": patch,
-            "patch_history": (state.get("patch_history") or []) + [patch],
-            "token_usage": state.get("token_usage", 0) + response.total_tokens,
+            "patch_history": [patch],
+            "token_usage": state.get("token_usage", 0) + (response.total_tokens if response else 0),
             "step_count": state.get("step_count", 0) + 1,
             "current_step": "generate_patch",
         }
@@ -212,7 +210,8 @@ def make_generate_patch(provider: LLMProvider):
 
 def _baseline_from_dict(data: dict | None) -> NormalizedTests | None:
     """Rebuild a NormalizedTests from the serialized baseline stored in state."""
-    if not data or not data.get("has_tests"):
+    if (not data or not data.get("has_tests") or data.get("timed_out")
+            or data.get("exit_code") not in (0, 1)):
         return None
     return NormalizedTests(
         collected=int(data.get("collected", 0)),
@@ -258,7 +257,7 @@ def make_verify_patch(
                 "engine_invoked": False,
             }
             return {
-                "verification_results": (state.get("verification_results") or []) + [result],
+                "verification_results": [dict(result, patch_hash=patch.get("patch_hash"))],
                 "step_count": state.get("step_count", 0) + 1,
                 "current_step": "verify_patch",
             }
@@ -272,7 +271,7 @@ def make_verify_patch(
                 "engine_invoked": False,
             }
             return {
-                "verification_results": (state.get("verification_results") or []) + [result],
+                "verification_results": [dict(result, patch_hash=patch.get("patch_hash"))],
                 "step_count": state.get("step_count", 0) + 1,
                 "current_step": "verify_patch",
             }
@@ -283,7 +282,7 @@ def make_verify_patch(
         snapshot = {
             f.relative_to(src).as_posix(): f.read_text(encoding="utf-8", errors="replace")
             for f in src.rglob("*.py")
-            if ".git" not in f.relative_to(src).parts
+            if not f.is_symlink() and ".git" not in f.relative_to(src).parts
         }
 
         workspace = engine.create_workspace(src, task_id)
@@ -304,7 +303,7 @@ def make_verify_patch(
             new=len(report.new_failures),
         )
         return {
-            "verification_results": (state.get("verification_results") or []) + [payload],
+            "verification_results": [dict(payload, patch_hash=patch.get("patch_hash"))],
             "step_count": state.get("step_count", 0) + 1,
             "current_step": "verify_patch",
         }
@@ -326,7 +325,10 @@ def make_recover(provider: LLMProvider):
             "short_decision_summary": f"recover from failure: {error[:80]}",
             "recent_actions": history,
         }
-        if state.get("retry_count", 0) >= 2:
+        if state.get("mode") == "mock" and state.get("verification_results"):
+            # The fixed fixture has no alternative learned repair strategy.
+            decision["action"] = "terminate"
+        elif state.get("retry_count", 0) >= 2:
             decision["action"] = "terminate"
         elif state.get("step_count", 0) >= budget.get("max_steps", 40):
             decision["action"] = "terminate"
@@ -359,8 +361,8 @@ def human_review(state: AgentState) -> dict[str, Any]:
 
 
 def finalize_task(state: AgentState) -> dict[str, Any]:
-    verification = state.get("verification_results") or []
-    verified = verification[-1].get("passed", False) if verification else False
+    from app.agent.router import has_verified_candidate
+    verified = has_verified_candidate(state)
     approved = state.get("approval_status") == "approved"
     locations = state.get("candidate_locations") or []
     report = {
@@ -374,10 +376,11 @@ def finalize_task(state: AgentState) -> dict[str, Any]:
         "mode": state.get("mode"),
         "limitations": [
             "No real LLM API key configured; decisions are from a scripted provider (mock mode).",
-            "Patch apply + independent regression verification is delivered in Phase 4.",
+            "Any scripted fixture patch is predefined, not generated by an LLM; no autonomous repair claim.",
         ] if state.get("mode") == "mock" else [],
     }
     status = "completed" if (verified and approved) else "completed_with_caveats"
+    report["patch_source"] = (state.get("current_patch") or {}).get("source")
     return {
         "final_report": json.dumps(report, ensure_ascii=False, indent=2),
         "task_status": status,

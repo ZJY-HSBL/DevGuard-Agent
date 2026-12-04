@@ -94,6 +94,7 @@ class AgentService:
         goal: str,
         thread_id: str | None = None,
         resume: bool = False,
+        emit_terminal: bool = True,
     ) -> dict[str, Any]:
         await self._ensure_ready()
         thread = thread_id or str(uuid.uuid4())
@@ -153,9 +154,11 @@ class AgentService:
                                                 "checks": v.get("checks", [])})
                 final_state = await self.graph.aget_state(config)
                 result = dict(final_state.values or {})
-                if final_state.next:
-                    await emit("approval_required", node=last_node, status="pending",
-                               payload={"next_nodes": list(final_state.next)})
+                if tuple(final_state.next) == ("human_review",):
+                    result["task_status"] = "waiting_approval"
+                    if emit_terminal:
+                        await emit("approval_required", node=last_node, status="pending",
+                                   payload={"next_nodes": list(final_state.next)})
             else:
                 if state_input is not None:
                     result = await self.graph.ainvoke(state_input, config)
@@ -167,15 +170,20 @@ class AgentService:
             result = dict(snapshot.values or {})
             result["error_info"] = f"budget exhausted: {exc}"
             result["task_status"] = "completed_with_caveats"
-            await emit("task_budget_exceeded", status="failed", payload={"error": str(exc)})
+            if emit_terminal:
+                await emit("task_budget_exceeded", status="failed", payload={"error": str(exc)})
         duration_ms = int((time.monotonic() - start) * 1000)
         final_state = await self.graph.aget_state(config)
         status = result.get("task_status", "completed")
-        await emit(
-            "task_completed" if status not in ("failed", "cancelled") else "task_failed",
-            status=status, duration_ms=duration_ms,
-            payload={"steps": result.get("step_count", 0), "status": status},
-        )
+        if tuple(final_state.next) == ("human_review",) and status == "running":
+            status = "waiting_approval"
+            result["task_status"] = status
+        if emit_terminal and status != "waiting_approval":
+            await emit(
+                "task_completed" if status not in ("failed", "cancelled") else "task_failed",
+                status=status, duration_ms=duration_ms,
+                payload={"steps": result.get("step_count", 0), "status": status},
+            )
         logger.info("agent_run_complete", task_id=task_id, steps=result.get("step_count", 0),
                     duration_ms=duration_ms, status=status)
         return {
@@ -188,14 +196,33 @@ class AgentService:
             "next_nodes": list(final_state.next),
         }
 
-    async def approve(self, thread_id: str, decision: str) -> dict[str, Any]:
-        """Resume a paused graph with a human approval decision."""
+    async def approve(self, thread_id: str, decision: str, *, task_id: str,
+                      base_commit: str, patch_hash: str) -> dict[str, Any]:
+        """Resume only the exact verified candidate at the human-review gate."""
+        if decision not in {"approved", "rejected"}:
+            raise ValueError("invalid approval decision")
         await self._ensure_ready()
-        config = {"configurable": {"thread_id": thread_id}}
+        config = {"configurable": {"thread_id": thread_id},
+                  "recursion_limit": self.settings.max_agent_steps * 2}
+        snapshot = await self.graph.aget_state(config)
+        state = snapshot.values or {}
+        candidate = state.get("current_patch") or {}
+        evidence = state.get("verification_results") or []
+        if (state.get("task_id") != task_id or state.get("base_commit") != base_commit
+                or candidate.get("patch_hash") != patch_hash or not candidate.get("unified_diff")
+                or not evidence or evidence[-1].get("patch_hash") != patch_hash
+                or not evidence[-1].get("passed") or not evidence[-1].get("engine_invoked")):
+            raise ValueError("checkpoint candidate or verification does not match review")
+        # Allow a safe retry if graph commit succeeded but the API transaction failed.
+        if not snapshot.next and state.get("approval_status") == decision and state.get("final_report"):
+            return dict(state)
+        if tuple(snapshot.next) != ("human_review",):
+            raise ValueError("task is not paused at human review")
         await self.graph.aupdate_state(config, {"approval_status": decision})
         result = await self.graph.ainvoke(None, config)
-        return {"thread_id": thread_id, "status": result.get("task_status"),
-                "final_report": result.get("final_report")}
+        if result.get("task_status") not in {"completed", "completed_with_caveats"}:
+            raise ValueError("review did not reach a final state")
+        return dict(result)
 
     async def asnapshot(self, thread_id: str) -> dict[str, Any] | None:
         """Async checkpoint snapshot (supports persistent saver)."""

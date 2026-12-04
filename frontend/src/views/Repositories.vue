@@ -1,83 +1,12 @@
-<template>
-  <div>
-    <div class="panel">
-      <h3>导入仓库</h3>
-      <el-form :inline="true" :model="form" label-width="90px">
-        <el-form-item label="名称">
-          <el-input v-model="form.name" placeholder="display name" />
-        </el-form-item>
-        <el-form-item label="来源">
-          <el-select v-model="form.source_type" style="width: 120px">
-            <el-option label="本地路径" value="local" />
-            <el-option label="GitHub" value="github" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="路径/URL">
-          <el-input v-model="form.source_uri" placeholder="/path 或 https://github.com/owner/repo" style="width: 360px" />
-        </el-form-item>
-        <el-form-item label="Commit">
-          <el-input v-model="form.commit" placeholder="可选，默认 HEAD" style="width: 160px" />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="submitting" @click="submit">导入</el-button>
-        </el-form-item>
-      </el-form>
-      <el-alert v-if="message" :title="message" :type="msgType" show-icon />
-    </div>
-
-    <div class="panel" style="margin-top: 18px">
-      <h3>仓库列表</h3>
-      <el-table :data="store.repositories" size="small" empty-text="暂无仓库">
-        <el-table-column prop="name" label="名称" />
-        <el-table-column prop="source_type" label="来源" width="100" />
-        <el-table-column prop="default_commit" label="Commit" width="140">
-          <template #default="{ row }">{{ row.default_commit?.slice(0, 10) || '--' }}</template>
-        </el-table-column>
-        <el-table-column prop="indexed" label="已索引" width="90" />
-        <el-table-column label="操作" width="120">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="goTasks(row.id)">创建任务</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </div>
-  </div>
-</template>
-
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { reactive,ref,computed } from 'vue'
 import { api } from '@/api'
 import { useAppStore } from '@/stores'
-
-const store = useAppStore()
-const router = useRouter()
-const form = reactive({ name: '', source_type: 'local', source_uri: '', commit: '' })
-const submitting = ref(false)
-const message = ref('')
-const msgType = ref<'success' | 'error'>('success')
-
-async function submit() {
-  submitting.value = true
-  message.value = ''
-  try {
-    await api.importRepository({
-      name: form.name, source_type: form.source_type, source_uri: form.source_uri,
-      commit: form.commit || undefined,
-    })
-    msgType.value = 'success'
-    message.value = '导入成功'
-    await store.refreshRepositories()
-    form.name = ''; form.source_uri = ''
-  } catch (e) {
-    msgType.value = 'error'
-    message.value = String(e)
-  } finally {
-    submitting.value = false
-  }
-}
-
-function goTasks(id: string) {
-  router.push({ path: '/tasks', query: { repository_id: id } })
-}
+import StatusBadge from '@/components/StatusBadge.vue'
+import EmptyState from '@/components/EmptyState.vue'
+const store=useAppStore(), form=reactive({name:'',source_type:'local',source_uri:'',commit:''})
+const submitting=ref(false),error=ref(''),message=ref(''),query=ref('')
+const rows=computed(()=>store.repositories.filter(r=>`${r.name} ${r.source_type} ${r.default_commit||''}`.toLowerCase().includes(query.value.toLowerCase())))
+async function submit(demo=false){submitting.value=true;error.value='';message.value='';try{if(demo)await api.importDemo();else await api.importRepository({...form,commit:form.commit||undefined});await store.refreshRepositories();message.value='仓库已导入';if(!demo){form.name='';form.source_uri=''}}catch(e){error.value=String(e)}finally{submitting.value=false}}
 </script>
+<template><div><div class="page-head"><div><div class="eyebrow">REPOSITORY MANAGEMENT</div><h1>仓库管理</h1><p class="subtitle">导入目标代码，固定版本，建立可追溯的分析工作区。</p></div><button class="btn" @click="submit(true)" :disabled="submitting">导入修复演示</button></div><div class="split"><section class="panel"><div class="panel-head"><h2>已导入仓库</h2><span class="muted">{{rows.length}} 个</span></div><div class="panel-body"><input class="search-input" v-model="query" placeholder="搜索名称、来源或 Commit" aria-label="搜索仓库"/></div><div v-if="rows.length" class="table-wrap"><table class="data-table"><thead><tr><th>仓库</th><th>版本</th><th>索引</th><th>操作</th></tr></thead><tbody><tr v-for="r in rows" :key="r.id"><td><strong>{{r.name}}</strong><div class="muted">{{r.source_type}}</div></td><td class="mono">{{r.default_commit?.slice(0,8)||'—'}}</td><td><StatusBadge :value="r.indexed?'ready':'pending'"/></td><td><div class="row wrap"><router-link :to="{path:'/code',query:{repository_id:r.id}}">浏览</router-link><router-link :to="{path:'/tasks',query:{repository_id:r.id}}">创建任务</router-link></div></td></tr></tbody></table></div><EmptyState v-else title="没有匹配的仓库" detail="导入内置示例或指定项目路径。"/></section><section class="panel"><div class="panel-head"><h2>新建仓库</h2><span class="muted">IMPORT</span></div><form class="panel-body" @submit.prevent="submit()"><div class="field"><label for="repo-name">项目名称</label><input id="repo-name" v-model="form.name" required placeholder="calculator"/></div><div class="field"><label for="repo-type">来源</label><select id="repo-type" v-model="form.source_type"><option value="local">本地路径（服务端）</option><option value="github">GitHub 公开仓库</option></select></div><div class="field"><label for="repo-uri">路径 / URL</label><input id="repo-uri" v-model="form.source_uri" required placeholder="/path 或 https://github.com/owner/repo"/></div><div class="field"><label for="repo-commit">Commit（可选）</label><input id="repo-commit" v-model="form.commit" placeholder="默认 HEAD"/></div><button class="btn primary" type="submit" :disabled="submitting">{{submitting?'导入中…':'导入仓库'}}</button><p class="footer-note">本地路径指后端所在机器上的目录，代码不会在宿主机直接执行。</p></form></section></div><p v-if="error" class="notice error section-gap">{{error}}</p><p v-if="message" class="notice section-gap" role="status">{{message}}</p></div></template>

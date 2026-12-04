@@ -1,0 +1,26 @@
+name: Scripted repair integration
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  docker-demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install backend dependencies
+        working-directory: backend
+        run: python -m pip install -e '.[dev]'
+      - name: Build isolated test image
+        run: docker build -f docker/Dockerfile.test -t devguard-test-runtime:0.1.0 .
+      - name: Verify scripted repair and restart approval
+        working-directory: backend
+        env:
+          DEVGUARD_RUN_DOCKER_DEMO: '1'
+          LLM_PROVIDER: scripted
+          CHECKPOINT_PERSISTENT: 'true'
+        run: python -m pytest tests/test_demo_docker.py -q

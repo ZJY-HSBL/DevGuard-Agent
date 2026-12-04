@@ -172,7 +172,7 @@ def analyze_project(root: str | Path, max_file_bytes: int = 2_000_000) -> Projec
     }
 
     for file_path in sorted(root_path.rglob("*")):
-        if not file_path.is_file():
+        if file_path.is_symlink() or not file_path.is_file():
             continue
         rel = file_path.relative_to(root_path)
         if any(part in skip_dirs for part in rel.parts):

@@ -36,7 +36,8 @@ def test_route_verify_failed_goes_recover():
 
 def test_route_verify_passed_requires_approval():
     state: AgentState = {
-        "verification_results": [{"passed": True}],
+        "current_patch": {"unified_diff": "diff", "patch_hash": "test"},
+        "verification_results": [{"passed": True, "engine_invoked": True, "patch_hash": "test"}],
         "step_count": 1,
         "execution_budget": {"max_steps": 40},
     }
@@ -50,7 +51,7 @@ def test_route_review_pending_ends():
 
 def test_route_review_approved_finalizes():
     assert router.route_after_review({"approval_status": "approved"}) == "finalize_task"
-    assert router.route_after_review({"approval_status": "rejected"}) == "recover_from_failure"
+    assert router.route_after_review({"approval_status": "rejected"}) == "finalize_task"
 
 
 @pytest.mark.asyncio

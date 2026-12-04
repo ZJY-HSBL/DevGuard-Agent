@@ -1,5 +1,8 @@
 # TEST REPORT — 真实测试报告
 
+> 2026-12-04 update: remote base snapshot `268a756` was uploaded successfully; historical references below to remote `9094e92` are superseded. New workspace stage source changes are documented in [UI_WORKSPACE_STAGE.md](UI_WORKSPACE_STAGE.md). Ten UI routes implemented; full build/CI/E2E pending. Real models intentionally deferred. Older test results below are historical.
+
+
 > 最近更新：2026-12-03 02:05 GMT+8
 > 原则：所有数字来自本轮真实命令输出，不沿用上一轮结论。
 

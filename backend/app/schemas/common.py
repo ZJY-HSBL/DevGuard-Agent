@@ -77,6 +77,7 @@ class PatchOut(BaseModel):
     status: str
     verified: bool
     unified_diff: str
+    rationale: str | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
