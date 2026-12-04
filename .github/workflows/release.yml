@@ -1,0 +1,50 @@
+name: Reforge release
+on:
+  push:
+    branches: [main]
+    paths: [release.json]
+permissions:
+  contents: read
+concurrency:
+  group: reforge-release
+  cancel-in-progress: false
+jobs:
+  quality:
+    uses: ./.github/workflows/backend.yml
+  sandbox:
+    uses: ./.github/workflows/demo-integration.yml
+  browser:
+    uses: ./.github/workflows/ui-browser.yml
+  publish:
+    needs: [quality, sandbox, browser]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Publish verified immutable version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python scripts/check_release.py)"
+          tag="v$version"
+          notes="docs/releases/$tag.md"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace it."
+            exit 1
+          fi
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+            echo "Tag already exists; refusing to replace it."
+            exit 1
+          fi
+          flags=()
+          if [[ "$version" == *-* ]]; then flags=(--prerelease --latest=false); fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Reforge $tag" --notes-file "$notes" "${flags[@]}"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,isPrerelease

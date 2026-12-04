@@ -1,5 +1,7 @@
 # STATUS — 项目开发状态
 
+> Current development: Reforge v0.8.0-alpha.1 candidate. See [root development log](../../DEVELOPMENT_LOG.md), [changelog](../../CHANGELOG.md), and [release notes](../releases/v0.8.0-alpha.1.md). Older snapshots below are historical. Publication is verified via GitHub Releases, not inferred from this file.
+
 > **Verified v0.7-dev (2026-12-04):** The complete 186-file code snapshot is now on `main`, code commit [`e2398c0`](https://github.com/ZJY-HSBL/DevGuard-Agent/commit/e2398c094a0d6d977b7f767450d8914149a111d7). Strict [quality CI](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47333312784): backend 103 passed, 2 opt-in tests skipped, coverage 73%, Ruff/Mypy passed; frontend 7 passed, typecheck/build passed. [Docker integration](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47333312963): 10 passed. Real LLM and semantic embeddings deliberately remain deferred. The following older development notes are historical.
 
 > **Current stage (v0.7-dev):** [framework stage](FRAMEWORK_STAGE.md). The v0.6 snapshot is on GitHub at `d730a8b` with passing strict backend/frontend CI. Older unpushed/source-state references below are historical; use Git and CI for current status. Real models intentionally deferred.

@@ -1,4 +1,4 @@
-# AGENTS.md — DevGuard-Agent 开发约定
+# AGENTS.md — Reforge 开发约定
 
 > 本文件供后续 Coding Agent / 新对话窗口接手时首先阅读。以仓库真实代码、测试与提交历史为准，
 > 不依赖旧对话描述。
@@ -15,7 +15,7 @@ LLM 为决策核心，LangGraph 为状态编排框架。面向 Agent 算法工�
 - 隔离：Docker 非 root / 无网络 / 只读挂载 / 资源限制 执行 pytest
 - 修复：补丁校验/应用/回滚 + 回归约束验证（10 项检查）
 - CLI：click，与 Web 共享同一 services 层
-- 前端：Vue3 + TS（规划中，见 ROADMAP）
+- 前端：Vue3 + TS，任务驱动式工作台（见 docs/design/TASK_FIRST.md）
 
 ## 开发约束
 1. **不得伪造**：提交记录、测试结果、实验数据、截图、工具调用结果一律真实。
@@ -42,8 +42,14 @@ LLM 为决策核心，LangGraph 为状态编排框架。面向 Agent 算法工�
 - 提交前检查：无 API Key、无 .env、无敏感数据、无大文件、无测试失败。
 - 禁止 force push / 删除分支 / 重写历史。
 
+## 发布与开发日志
+- 每轮开发必须更新根目录 DEVELOPMENT_LOG.md，记录实际变更、测试、提交、阻塞及下一步；发布时同步 CHANGELOG.md、release.json 与版本字段。
+- 发布通过 GitHub Releases 管理：alpha/beta/rc 为预发布，正式版本须完成相应验收。发布工作流要求质量、Docker 和浏览器检查全通过；不得移动已发布标签或覆盖历史 Release。
+- 保留已确认的原始 media/logo.svg 和 README 原生排版，未经用户明确要求不得改变。内部 devguard 包名和 CLI 保持兼容。
+- 真实 LLM 和语义 Embedding 暂缓；默认 Scripted 模式，禁止把演示结果当作真实模型效果。
+
 ## 环境注意（本沙箱）
-- pip 源为腾讯镜像，需 `--trusted-host mirrors.tencent.com`。
+- 优先可信软件源与正常 TLS 校验；不得默认关闭证书验证。
 - Docker 镜像需从 `docker.m.daocloud.io/library/...` 拉取后 tag；测试镜像 `devguard-test-runtime:0.1.0`。
 - GitHub 通过 MCP（已认证 ZJY-HSBL）推送；本地 git 未配置凭证。
 

@@ -1,5 +1,6 @@
 name: Quality checks
 on:
+  workflow_call:
   push:
     branches: [main, "feat/**"]
   pull_request:
@@ -15,6 +16,9 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install -e ".[dev]"
+      - name: Validate release metadata and launcher
+        working-directory: .
+        run: python -m unittest discover -s scripts -p 'test_release_tools.py' -v
       - name: Lint
         run: ruff check app
       - name: Type check

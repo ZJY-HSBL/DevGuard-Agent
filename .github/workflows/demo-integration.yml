@@ -1,8 +1,9 @@
 name: Scripted repair integration
 on:
+  workflow_call:
   workflow_dispatch:
   push:
-    branches: ["feat/framework-workspace", main]
+    branches: ["feat/framework-workspace", main, "feat/release-foundation"]
 permissions:
   contents: read
 jobs:

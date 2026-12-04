@@ -1,7 +1,8 @@
 name: Task-first browser review
 on:
+  workflow_call:
   push:
-    branches: [main, "feat/task-first"]
+    branches: [main, "feat/task-first", "feat/release-foundation"]
   workflow_dispatch:
 permissions:
   contents: read
