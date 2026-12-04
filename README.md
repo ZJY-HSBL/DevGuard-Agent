@@ -1,94 +1,99 @@
-# DevGuard-Agent
+<div align="center">
 
-[English](README.md) · [中文](README_zh.md)
+<img src="media/hero.svg" alt="reforge. — Repair with evidence. Verify with tests." width="100%">
 
-**Autonomous Software Testing and Bug Repair Agent based on LangGraph**
+[English](README.md) · [中文](README_zh.md) · [Architecture](docs/ARCHITECTURE.md) · [Development](docs/development/STATUS.md)
 
-DevGuard-Agent is an engineering-grade agent system that imports a Python project, analyses its code, retrieves relevant evidence, runs real tests in a Docker sandbox, localizes defects, proposes candidate patches, and verifies them with regression constraints. It is built for Agent-algorithm research, GitHub portfolio display and technical interviews — not a chatbot or a fixed workflow.
+</div>
 
-> **Status (v0.4.0 baseline, pre-Release):** backend + LangGraph engine + code RAG + repair engine are implemented and verified. The Web workbench (Phase 6) and evaluation suite (Phase 7) are in progress. Without an LLM API key the system runs in an explicitly-labelled **mock mode**; it never presents mock results as real model experiments.
+# Reforge
 
-## Core capabilities
+An evidence-first software repair workspace built with LangGraph, FastAPI and Vue. Formerly DevGuard-Agent, Reforge connects repository inspection, code retrieval, sandboxed testing, candidate patches and human review in a task-first interface.
 
-- **Real LangGraph state graph** — 17 nodes with conditional routing; the LLM chooses the next action from a validated tool candidate set. Safety gates (budget, verification, approval) are deterministic program rules.
-- **Code intelligence** — AST structural parsing without importing untrusted code; semantic chunking by function/class/module; hybrid retrieval (BM25 + FAISS + RRF) with real file paths, symbols and line numbers; explicit degradation to keyword-only when embeddings are unavailable.
-- **Tool registry** — structured argument validation, permission levels, timeouts, side-effect flags, approval requirements and cost accounting. Tools have real implementations backed by files, commands and test records.
-- **Sandboxed execution** — pytest runs in a non-root, network-less, read-only, resource-limited container. Sandbox failure never degrades to host execution.
-- **Regression-constrained repair** — patches are validated (format/path/syntax), applied to an isolated workspace, retested, checked for new failures and rolled back on failure. 10 acceptance checks; a patch is never marked "fixed" on LLM judgement alone.
-- **State persistence & approval** — task/thread state snapshots, pausing/resuming, human approval bound to a patch hash, isolation of task workspaces.
-- **Web API + CLI** — FastAPI REST endpoints for repositories, tasks, patches and reports; a CLI sharing the exact same services layer.
+> **Development preview — framework-first.** Scripted decisions and a predefined repair fixture support offline demonstration. Real LLM generation and semantic embeddings are deliberately deferred. No real-model repair success rate or formal release is claimed.
+
+## What works today
+
+| Capability | Implementation |
+| --- | --- |
+| Agent orchestration | LangGraph conditional routing, typed tools, execution budgets and persistent checkpoints |
+| Code intelligence | AST parsing, BM25, FAISS/RRF framework, traceable source references |
+| Repair pipeline | Strict diff validation, Docker-isolated pytest, regression checks, rollback and human approval |
+| Task workspace | Task composer, observed execution paths, source evidence, test records, patch review and history |
+| Observability | Durable SSE event history, structured logs and guarded task recovery |
+| Evaluation | Independent Docker evaluator, two defect fixtures and baseline adapter scaffolding |
+
+## Workspace
+
+Start a task, follow its recorded execution, inspect source evidence, and review candidate patches against actual test results. The execution-path view represents observed node completions, not the full LangGraph topology.
+
+[Browser verification and runtime screenshots](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47339327676) · [Task-first design notes](docs/design/TASK_FIRST.md)
+
+The browser workflow generates screenshots from the running Vue/FastAPI application. Older design previews in the repository are historical, not screenshots of the current interface.
 
 ## Architecture
 
+```mermaid
+flowchart TD
+  U[Task workspace / CLI] --> A[FastAPI services]
+  A --> G[LangGraph state machine]
+  G --> P[Provider interface]
+  G --> R[AST and code retrieval]
+  G --> T[Validated tool registry]
+  T --> S[Docker sandbox and pytest]
+  S --> V[Patch and regression verification]
+  V --> H[Human review]
+  V -->|Failure / rollback| G
+  G --> D[(SQLite checkpoints and events)]
+  D --> U
 ```
-User (Web / CLI)
-      ↓
-API layer (FastAPI + REST) ── services (repository / task / retrieval)
-      ↓
-Agent decision layer (LangGraph graph + conditional router + checkpoints)
-      ↓
-Code analysis (AST) + Hybrid retrieval (BM25/FAISS/RRF) + Tool registry
-      ↓
-Tool execution (read/search/test/apply/rollback) + LLM provider abstraction
-      ↓
-Docker sandbox (non-root, no network, read-only, resource limits)
-      ↓
-SQLite (repositories, tasks, events, checkpoints, tests, patches, memory, benchmarks)
-```
 
-## Offline scripted repair demo (v0.6-dev)
+## Run from source
 
-See [Mock repair stage](docs/development/MOCK_REPAIR_STAGE.md) for exact setup and validation limits. The bundled repair example uses a **predefined fixture patch**, never a real model output; baseline and regression execution require Docker. This development snapshot still requires full CI and browser integration validation.
-
-## Quick start
-
-See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for full instructions.
+Requirements: Python 3.11–3.12, Node.js 22, Git and Docker for target-code execution. The repository name and existing `devguard` CLI remain unchanged for compatibility.
 
 ```bash
 git clone https://github.com/ZJY-HSBL/DevGuard-Agent.git
-cd DevGuard-Agent/backend
-python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
-
-# Build the isolated test runtime image
-docker pull python:3.11-slim
-docker build -f ../docker/Dockerfile.test -t devguard-test-runtime:0.1.0 ..
-
-.venv/bin/devguard init
-.venv/bin/devguard doctor
-.venv/bin/devguard repo import ../examples/buggy_projects/calculator --name calc
-.venv/bin/devguard task run <repository-id> --goal "检查边界条件缺陷"
+cd DevGuard-Agent
+docker build -f docker/Dockerfile.test -t devguard-test-runtime:0.1.0 .
+cd backend
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+devguard init
+devguard doctor
+LLM_PROVIDER=scripted python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Run the API:
+In another terminal, from the repository root:
 
 ```bash
-.venv/bin/uvicorn app.main:app --port 8000
-# GET http://localhost:8000/api/v1/health
-# GET http://localhost:8000/openapi.json
+cd frontend
+npm ci
+npm run dev
 ```
 
-Run tests:
+Open http://127.0.0.1:5173. Import the bundled repair demo from Projects, choose it on the home page, and select the repair-demo goal. Inspect execution events, actual test results and the candidate diff. Approval records a review decision; the original repository is not modified. For Windows and CLI instructions, see [deployment](docs/DEPLOYMENT.md) and [scripted repair details](docs/development/MOCK_REPAIR_STAGE.md).
 
-```bash
-cd backend && .venv/bin/python -m pytest tests/ -q
-# 37 passed (v0.4.0 baseline)
-```
+## Verification
 
-## Workspace design preview
+| Check | Recorded result |
+| --- | --- |
+| Backend tests | 103 passed, 2 skipped; coverage 73% |
+| Frontend tests | 9 passed; typecheck and production build passed |
+| Browser smoke | Passed against the local API |
+| Docker integration | 10 passed on earlier framework commit e2398c0 |
 
-![Workspace layout preview](docs/design/workspace-preview.png)
+[Quality CI](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47339327621) · [Browser CI](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47339327676) · [Docker CI](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47333312963)
 
-[Standalone HTML preview](docs/design/workspace-preview.html) · [Stage notes and validation limits](docs/development/UI_WORKSPACE_STAGE.md)
-
-The preview uses the actual project CSS and clearly labelled sample events. It is **not** a screenshot of the updated Vue/FastAPI runtime. Historical screenshots remain in `docs/screenshots/`. Real LLM calls are deferred. The v0.6 workspace snapshot passed [strict backend and frontend CI](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47331930686); new-stage validation is tracked in [framework stage notes](docs/development/FRAMEWORK_STAGE.md).
-
+These are recorded engineering checks, not real-model algorithm results. The Docker sandbox reduces risk but is not an absolute security boundary. The evaluation dataset remains small and baseline adapters are scripted/stub implementations.
 
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md) · [Agent design](docs/AGENT_DESIGN.md) · [Algorithms](docs/ALGORITHMS.md)
 - [Evaluation](docs/EVALUATION.md) · [Deployment](docs/DEPLOYMENT.md) · [Interview guide](docs/INTERVIEW_GUIDE.md)
 - [Status](docs/development/STATUS.md) · [Test report](docs/development/TEST_REPORT.md) · [Decisions](docs/development/DECISIONS.md) · [Roadmap](docs/development/ROADMAP.md) · [Handover](docs/development/HANDOVER.md)
+- [Brand assets](media/logo.svg) · [Brand header](media/hero.svg) · [Brand development log](docs/design/BRAND.md)
 
 ## License
 

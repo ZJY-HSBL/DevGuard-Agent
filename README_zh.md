@@ -1,94 +1,99 @@
-# DevGuard-Agent
+<div align="center">
 
-[English](README.md) · [中文](README_zh.md)
+<img src="media/hero.svg" alt="reforge. — Repair with evidence. Verify with tests." width="100%">
 
-**基于 LangGraph 的自主软件测试与缺陷修复智能体系统**
+[English](README.md) · [中文](README_zh.md) · [Architecture](docs/ARCHITECTURE.md) · [Development](docs/development/STATUS.md)
 
-DevGuard-Agent 是一个工程级智能体系统：导入 Python 项目，分析代码结构，检索相关证据，在 Docker 沙箱中执行真实测试，定位缺陷，生成候选补丁，并通过回归约束验证修复。它面向 Agent 算法研究、GitHub 开源展示与技术面试，而非聊天机器人或固定工作流。
+</div>
 
-> **状态（v0.4.0 基线，尚未发布 Release）：** 后端 + LangGraph 引擎 + 代码 RAG + 修复引擎已实现并验证；Web 工作台（Phase 6）与评测体系（Phase 7）进行中。无 LLM API Key 时系统以明确标注的 **mock 模式**运行，绝不将模拟结果冒充真实模型实验。
+# Reforge
+
+面向软件缺陷修复的证据驱动智能体工作台（原 DevGuard-Agent），基于 LangGraph、FastAPI 与 Vue，将仓库分析、代码检索、隔离测试、候选补丁和人工审查连接为完整工程流程。
+
+> **开发预览 · 框架优先。** 当前采用明确标记的 Scripted Provider 与预定义修复补丁；测试与验证真实执行。暂不接入真实 LLM 和语义 Embedding，不宣称真实模型修复成功率或正式发布。
 
 ## 核心能力
 
-- **真实 LangGraph 状态图** — 17 个节点 + 条件路由；LLM 从经过校验的候选工具集中选择下一步行动。预算、验证、审批等安全门是确定性程序规则。
-- **代码智能** — 不 import 不可信代码即可完成 AST 结构解析；按函数/类/模块语义分块；混合检索（BM25 + FAISS + RRF），返回真实路径/符号/行号；Embedding 不可用时显式降级为关键词检索。
-- **工具注册表** — 结构化参数校验、权限级别、超时、副作用标识、审批要求、成本统计；工具均有真实实现，结果可追溯至文件、命令与测试记录。
-- **隔离执行** — pytest 在非 root、无网络、只读挂载、资源受限的容器中运行；沙箱不可用绝不降级到宿主机。
-- **回归约束修复** — 补丁经过格式/路径/语法校验，应用到隔离工作区，重新测试，检查新增失败，失败则回滚；10 项验收检查；绝不凭 LLM 判断认定修复成功。
-- **状态持久化与审批** — 任务/线程状态快照、暂停/恢复、审批绑定补丁哈希、任务工作区隔离。
-- **Web API + CLI** — FastAPI 提供仓库/任务/补丁/报告 REST 接口；CLI 与 Web 共享同一 services 层，无重复实现。
+| 模块 | 实现 |
+| --- | --- |
+| Agent 编排 | LangGraph 条件路由、结构化工具、执行预算、持久化检查点 |
+| 代码智能 | AST 解析、BM25、FAISS/RRF 框架及可追溯源码引用 |
+| 修复验证 | 严格 Diff 校验、Docker 隔离测试、回归检查、回滚与人工审批 |
+| 任务工作台 | 任务入口、实际执行路径、源码证据、测试记录、补丁审查、历史任务 |
+| 执行观测 | SSE 持久化事件、结构化日志、受控任务恢复 |
+| 算法评测 | Docker 独立评测器、两个缺陷样例、Baseline 适配框架 |
+
+## 工作台
+
+选择仓库并提交任务，跟踪真实执行记录，查看源码、测试及补丁证据。执行路径由真实节点完成事件组成，并非完整的 LangGraph 拓扑图。
+
+[浏览器验收及真实运行截图产物](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47339327676) · [任务驱动设计说明](docs/design/TASK_FIRST.md)
+
+旧版设计预览属于历史资料，不代表当前 UI 的实际运行截图。
 
 ## 系统架构
 
+```mermaid
+flowchart TD
+  U[任务工作台 / CLI] --> A[FastAPI 服务]
+  A --> G[LangGraph 状态机]
+  G --> P[模型 Provider 接口]
+  G --> R[AST 与代码检索]
+  G --> T[工具注册与校验]
+  T --> S[Docker 沙箱与 Pytest]
+  S --> V[补丁及回归验证]
+  V --> H[人工审查]
+  V -->|失败与回滚| G
+  G --> D[(SQLite 检查点和事件)]
+  D --> U
 ```
-用户（Web / CLI）
-      ↓
-API 层（FastAPI + REST）── services（仓库 / 任务 / 检索）
-      ↓
-Agent 决策层（LangGraph 图 + 条件路由 + checkpoint）
-      ↓
-代码分析（AST）+ 混合检索（BM25/FAISS/RRF）+ 工具注册表
-      ↓
-工具执行（读/搜/测/应用/回滚）+ LLM Provider 抽象层
-      ↓
-Docker 沙箱（非 root、无网络、只读、资源限制）
-      ↓
-SQLite（仓库、任务、事件、检查点、测试、补丁、记忆、评测）
-```
-
-## 无模型修复演示（v0.6-dev 开发版）
-
-参见[本轮开发记录及运行步骤](docs/development/MOCK_REPAIR_STAGE.md)。内置修复示例使用明确标记的预定义补丁，而非真实 LLM 生成结果；基准和回归测试仍必须在 Docker 中真实执行。当前开发版尚待完整 CI 与浏览器联调。
 
 ## 快速开始
 
-完整说明见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。
+需要 Python 3.11–3.12、Node.js 22、Git；执行目标代码需要 Docker。为保持现有环境兼容，GitHub 仓库地址和 `devguard` CLI 命令暂时不变。
 
 ```bash
 git clone https://github.com/ZJY-HSBL/DevGuard-Agent.git
-cd DevGuard-Agent/backend
-python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
-
-# 构建隔离测试运行时镜像
-docker pull python:3.11-slim
-docker build -f ../docker/Dockerfile.test -t devguard-test-runtime:0.1.0 ..
-
-.venv/bin/devguard init
-.venv/bin/devguard doctor
-.venv/bin/devguard repo import ../examples/buggy_projects/calculator --name calc
-.venv/bin/devguard task run <repository-id> --goal "检查边界条件缺陷"
+cd DevGuard-Agent
+docker build -f docker/Dockerfile.test -t devguard-test-runtime:0.1.0 .
+cd backend
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+devguard init
+devguard doctor
+LLM_PROVIDER=scripted python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-启动 API：
+另开终端，在仓库根目录执行：
 
 ```bash
-.venv/bin/uvicorn app.main:app --port 8000
-# GET http://localhost:8000/api/v1/health
-# GET http://localhost:8000/openapi.json
+cd frontend
+npm ci
+npm run dev
 ```
 
-运行测试：
+访问 http://127.0.0.1:5173，在项目页面导入修复演示，再从首页选择该仓库并填入演示目标。查看真实执行事件、测试及候选 Diff；审批不会直接修改原始仓库。Windows 与 CLI 说明见[部署文档](docs/DEPLOYMENT.md)及[演示说明](docs/development/MOCK_REPAIR_STAGE.md)。
 
-```bash
-cd backend && .venv/bin/python -m pytest tests/ -q
-# 37 passed（v0.4.0 基线）
-```
+## 工程验证
 
-## 新版界面设计预览
+| 检查 | 已记录结果 |
+| --- | --- |
+| 后端 | 103 项通过、2 项跳过，覆盖率 73% |
+| 前端 | 9 项测试通过，类型检查与生产构建通过 |
+| 浏览器 | 实际本地 API 联调验收通过 |
+| Docker | 此前框架提交 e2398c0 的 10 项集成测试通过 |
 
-![新版工作台布局](docs/design/workspace-preview.png)
+[质量检查 CI](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47339327621) · [浏览器 CI](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47339327676) · [Docker CI](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47333312963)
 
-[独立 HTML 预览](docs/design/workspace-preview.html) · [阶段说明与验证限制](docs/development/UI_WORKSPACE_STAGE.md)
-
-预览使用实际项目 CSS 和明确标注的示例事件，并非新版本实际前后端运行截图。旧版真实截图仍保留在 `docs/screenshots/`。本阶段不调用真实 LLM；全量构建、CI 与端到端联调待验证。
-
+上述结果是工程测试而非真实模型实验。目前评测样本规模较小，Baseline 仍为脚本或规则实现；Docker 也不是绝对安全边界。
 
 ## 文档
 
 - [架构](docs/ARCHITECTURE.md) · [Agent 设计](docs/AGENT_DESIGN.md) · [算法](docs/ALGORITHMS.md)
 - [评测](docs/EVALUATION.md) · [部署](docs/DEPLOYMENT.md) · [面试指南](docs/INTERVIEW_GUIDE.md)
 - [状态](docs/development/STATUS.md) · [测试报告](docs/development/TEST_REPORT.md) · [决策](docs/development/DECISIONS.md) · [路线图](docs/development/ROADMAP.md) · [交接](docs/development/HANDOVER.md)
+- [SVG 标志](media/logo.svg) · [SVG 首页横幅](media/hero.svg) · [品牌开发记录](docs/design/BRAND.md)
 
 ## 协议
 
