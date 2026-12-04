@@ -1,5 +1,7 @@
 # Framework stage — v0.7-dev
 
+> **Verified v0.7-dev (2026-12-04):** The complete 186-file code snapshot is now on `main`, code commit [`e2398c0`](https://github.com/ZJY-HSBL/DevGuard-Agent/commit/e2398c094a0d6d977b7f767450d8914149a111d7). Strict [quality CI](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47333312784): backend 103 passed, 2 opt-in tests skipped, coverage 73%, Ruff/Mypy passed; frontend 7 passed, typecheck/build passed. [Docker integration](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47333312963): 10 passed. Real LLM and semantic embeddings deliberately remain deferred. The following older development notes are historical.
+
 Current development is offline-first: real LLM and semantic embeddings are deferred by user choice. No official release tag.
 
 - Integrated the v0.6-dev UI/repair snapshot into `feat/framework-workspace`, commit `d730a8b`, 179 files, 70 cumulative changes verified by blob SHA. GitHub Actions run `47331930686` passed backend lint/types/tests and frontend types/tests/build.

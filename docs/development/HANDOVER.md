@@ -1,5 +1,7 @@
 # HANDOVER — 开发交接
 
+> **Verified v0.7-dev (2026-12-04):** The complete 186-file code snapshot is now on `main`, code commit [`e2398c0`](https://github.com/ZJY-HSBL/DevGuard-Agent/commit/e2398c094a0d6d977b7f767450d8914149a111d7). Strict [quality CI](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47333312784): backend 103 passed, 2 opt-in tests skipped, coverage 73%, Ruff/Mypy passed; frontend 7 passed, typecheck/build passed. [Docker integration](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47333312963): 10 passed. Real LLM and semantic embeddings deliberately remain deferred. The following older development notes are historical.
+
 > **Current stage (v0.7-dev):** [framework stage](FRAMEWORK_STAGE.md). The v0.6 snapshot is on GitHub at `d730a8b` with passing strict backend/frontend CI. Older unpushed/source-state references below are historical; use Git and CI for current status. Real models intentionally deferred.
 
 > 最新接续入口：[MOCK_REPAIR_STAGE.md](MOCK_REPAIR_STAGE.md)。远程 main `df77914` 仅含 CI 路径修复；本地 v0.6-dev ZIP 含完整 UI/修复流程开发，尚待构建和 Docker 联调。以下为历史记录。
