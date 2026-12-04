@@ -13,6 +13,8 @@ terminal event.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from app.agent.events import EventBus
@@ -72,7 +74,7 @@ async def test_background_worker_executes_and_persists_result(tmp_path):
         svc = RepositoryService(s)
         repo = await svc.import_repository(
             session, "calc", "local",
-            "/workspace/DevGuard-Agent/examples/buggy_projects/calculator",
+            str(Path(__file__).resolve().parents[2] / "examples/buggy_projects/calculator"),
         )
         await session.commit()
         repo_id = repo.id
@@ -94,13 +96,13 @@ async def test_background_worker_executes_and_persists_result(tmp_path):
             async with factory() as session:
                 t = await session.get(Task, tid)
                 if t and t.status in {"completed", "failed", "cancelled",
-                                      "budget_exceeded"}:
+                                      "budget_exceeded", "completed_with_caveats"}:
                     return t.status
             await __import__("asyncio").sleep(0.1)
         return None
 
     status = await __import__("asyncio").wait_for(wait_done(), timeout=10)
-    assert status in {"completed", "failed", "cancelled", "budget_exceeded"}, status
+    assert status in {"completed", "failed", "cancelled", "budget_exceeded", "completed_with_caveats"}, status
     # Events were published to the bus during the run.
     assert len(bus.history(tid)) > 0
     await mgr.shutdown()

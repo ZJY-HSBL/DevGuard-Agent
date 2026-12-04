@@ -6,6 +6,8 @@ graph) against the same SQLite file — not merely resuming inside one process.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 
 import pytest
 
@@ -66,7 +68,7 @@ async def test_agent_service_restart_resume(tmp_path):
 
     svc1 = AgentService(s)
     out1 = await svc1.run(
-        "t-repair", "/workspace/DevGuard-Agent/examples/buggy_projects/calculator",
+        "t-repair", str(Path(__file__).resolve().parents[2] / "examples/buggy_projects/calculator"),
         "abc123", "检查边界缺陷", thread_id="thread-restart-1",
     )
     assert out1["result"].get("step_count", 0) > 0
