@@ -1,0 +1,12 @@
+{
+  "visible": {
+    "task_id": "calc-divide-zero",
+    "repository_id": "calculator",
+    "base_commit": "HEAD",
+    "bug_type": "parameter_validation",
+    "difficulty": "easy",
+    "issue_description": "divide(a, b) raises ZeroDivisionError for b == 0 but should raise ValueError('denominator cannot be zero'). Fix only calculator.py.",
+    "allowed_files": ["calculator.py"],
+    "visible_tests": ["test_calculator.py::test_divide_normal"]
+  }
+}

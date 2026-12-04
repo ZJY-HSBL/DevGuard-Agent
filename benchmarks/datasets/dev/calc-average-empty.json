@@ -1,0 +1,12 @@
+{
+  "visible": {
+    "task_id": "calc-average-empty",
+    "repository_id": "calculator",
+    "base_commit": "HEAD",
+    "bug_type": "empty_input",
+    "difficulty": "easy",
+    "issue_description": "average(values) raises ZeroDivisionError when values is empty. It should return 0.0 for an empty input, matching the documented behavior. Fix only calculator.py.",
+    "allowed_files": ["calculator.py"],
+    "visible_tests": ["test_calculator.py::test_average_normal"]
+  }
+}

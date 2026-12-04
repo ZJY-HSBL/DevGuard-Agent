@@ -1,0 +1,12 @@
+{
+  "task_id": "calc-divide-zero",
+  "gold_patch": "--- a/calculator.py\n+++ b/calculator.py\n@@ -14,7 +14,9 @@\n def divide(a, b):\n     \"\"\"Divide a by b.\n \n     BUG: does not validate b == 0, so it raises ZeroDivisionError instead of\n     the documented ValueError.\n     \"\"\"\n-    return a / b\n+    if b == 0:\n+        raise ValueError(\"denominator cannot be zero\")\n+    return a / b\n",
+  "defect_locations": [
+    "calculator.py::divide"
+  ],
+  "hidden_tests": {
+    "test_hidden_divide.py": "import pytest\nfrom calculator import divide\n\ndef test_divide_zero_raises_value_error():\n    with pytest.raises(ValueError):\n        divide(10, 0)\n\ndef test_divide_normal_still_correct():\n    assert divide(9, 3) == 3.0\n"
+  },
+  "environment": "python3.11+pytest",
+  "dataset_version": "dev-v1"
+}

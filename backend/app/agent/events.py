@@ -1,0 +1,135 @@
+"""In-process event bus for real-time Agent execution traces (SSE).
+
+Events are persisted to the task_events table by TaskService; the bus provides
+real-time fan-out to SSE subscribers with monotonic sequence numbers, replay
+(last-event-id cursor), heartbeat support and output truncation/redaction.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import defaultdict
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+from app.core.logging import get_logger
+
+logger = get_logger("events")
+
+
+@dataclass
+class AgentEvent:
+    event_id: str
+    sequence: int
+    task_id: str
+    timestamp: str
+    event_type: str
+    node: str = ""
+    tool: str = ""
+    status: str = ""
+    duration_ms: int = 0
+    payload: dict[str, Any] = field(default_factory=dict)
+
+    def to_sse(self) -> str:
+        """Serialize to an SSE frame (data line)."""
+        import json
+        return f"data: {json.dumps(asdict(self), ensure_ascii=False, default=str)}\n\n"
+
+
+_SENSITIVE_KEYS = {"api_key", "token", "secret", "password", "authorization"}
+
+
+def _redact(value: Any, depth: int = 0) -> Any:
+    """Recursively redact sensitive keys and truncate large payloads."""
+    if depth > 4:
+        return "...(truncated)"
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if str(k).lower() in _SENSITIVE_KEYS:
+                out[k] = "***REDACTED***"
+            else:
+                out[k] = _redact(v, depth + 1)
+        return out
+    if isinstance(value, list):
+        return [_redact(v, depth + 1) for v in value[:50]]
+    if isinstance(value, str) and len(value) > 4000:
+        return value[:4000] + "...(truncated)"
+    return value
+
+
+class EventBus:
+    """Per-task event store + subscriber fan-out.
+
+    One bus instance is shared process-wide (held by AgentService / app state).
+    Subscribers get historical events after a cursor plus all future events.
+    """
+
+    def __init__(self):
+        self._events: dict[str, list[AgentEvent]] = defaultdict(list)
+        self._subscribers: dict[str, set[asyncio.Queue]] = defaultdict(set)
+        self._lock = asyncio.Lock()
+        self._persist_hook: Callable[[AgentEvent], None] | None = None
+
+    def set_persist_hook(self, hook: Callable[[AgentEvent], None]) -> None:
+        """Register a callback to persist each event (e.g. into task_events)."""
+        self._persist_hook = hook
+
+    async def publish(
+        self,
+        task_id: str,
+        event_type: str,
+        *,
+        node: str = "",
+        tool: str = "",
+        status: str = "",
+        duration_ms: int = 0,
+        payload: dict[str, Any] | None = None,
+    ) -> AgentEvent:
+        async with self._lock:
+            seq = len(self._events[task_id]) + 1
+            ev = AgentEvent(
+                event_id=f"{task_id}-{seq:06d}",
+                sequence=seq,
+                task_id=task_id,
+                timestamp=datetime.now(timezone.utc).isoformat(),
+                event_type=event_type,
+                node=node,
+                tool=tool,
+                status=status,
+                duration_ms=duration_ms,
+                payload=_redact(payload or {}),
+            )
+            self._events[task_id].append(ev)
+            subscribers = list(self._subscribers[task_id])
+        if self._persist_hook:
+            try:
+                self._persist_hook(ev)
+            except Exception as exc:  # pragma: no cover - persistence must not break streaming
+                logger.warning("event_persist_failed", error=str(exc))
+        for q in subscribers:
+            q.put_nowait(ev)
+        return ev
+
+    def history(self, task_id: str, after_sequence: int = 0) -> list[AgentEvent]:
+        return [e for e in self._events.get(task_id, []) if e.sequence > after_sequence]
+
+    async def subscribe(self, task_id: str, after_sequence: int = 0) -> asyncio.Queue:
+        """Create a subscriber queue, first seeded with replayable history."""
+        q: asyncio.Queue = asyncio.Queue()
+        async with self._lock:
+            for ev in self._events.get(task_id, []):
+                if ev.sequence > after_sequence:
+                    q.put_nowait(ev)
+            self._subscribers[task_id].add(q)
+        return q
+
+    async def unsubscribe(self, task_id: str, q: asyncio.Queue) -> None:
+        async with self._lock:
+            self._subscribers[task_id].discard(q)
+
+    def is_terminal(self, event_type: str) -> bool:
+        return event_type in {
+            "task_completed", "task_failed", "task_cancelled", "task_budget_exceeded",
+        }

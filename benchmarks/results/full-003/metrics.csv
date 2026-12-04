@@ -1,0 +1,6 @@
+method,tasks,repair_success_rate,top1_accuracy,top3_accuracy,top5_accuracy,mrr,regression_failure_rate,avg_tool_calls,avg_model_calls,avg_input_tokens,avg_output_tokens,avg_duration_ms,avg_patch_attempts,status_counts
+direct_llm,2,1.0,0.0,0.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0,{'independently_verified': 2}
+react,2,1.0,0.0,0.0,0.0,0.0,0.0,3.0,1.0,0.0,0.0,0.0,1.0,{'independently_verified': 2}
+plan_execute,2,1.0,0.0,0.0,0.0,0.0,0.0,4.0,1.0,0.0,0.0,0.0,1.0,{'independently_verified': 2}
+react_rag,2,1.0,0.0,0.0,0.0,0.0,0.0,5.0,1.0,0.0,0.0,0.0,1.0,{'independently_verified': 2}
+ours,2,1.0,1.0,1.0,1.0,1.0,0.0,6.0,1.0,0.0,0.0,0.0,1.0,{'independently_verified': 2}

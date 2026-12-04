@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.python-version
+
+# Test / coverage caches
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+
+# Runtime data (workspaces, DB, logs) - never commit untrusted target code
+backend/data/
+data/
+*.db
+*.db-journal
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Node
+node_modules/
+frontend/dist/
+*.local
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Sandbox artifacts
+dg-sandbox-*/
+
+# Nested git repos inside examples (kept on disk for commit-pinning demos,
+# but never tracked as submodules)
+examples/**/.git/
