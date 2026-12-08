@@ -4,15 +4,13 @@
 
 # Reforge
 
-**Repair with evidence. Verify with tests.**
-
 [English](README.md) · [中文](README_zh.md)
 
 </div>
 
-An evidence-first software repair workspace built with LangGraph, FastAPI and Vue. Reforge connects repository inspection, code retrieval, sandboxed testing, candidate patches and human review in a task-first interface.
+Reforge is a software repair workbench built with LangGraph, FastAPI and Vue. It reads a repository, runs tests in Docker, checks a proposed patch and presents the results for review.
 
-> **Development preview — framework-first.** Scripted decisions and a predefined repair fixture support offline demonstration. Real LLM generation and semantic embeddings are deliberately deferred. No real-model repair success rate or formal release is claimed.
+> The current demo uses scripted decisions and a bundled repair fixture. LLM generation and semantic embeddings are not implemented yet.
 
 ## Run from source
 
@@ -41,7 +39,7 @@ npm run dev
 
 Open http://127.0.0.1:5173. Import the bundled repair demo from Projects, choose it on the home page, and select the repair-demo goal. Inspect execution events, actual test results and the candidate diff. Approval records a review decision; the original repository is not modified. For Windows and CLI instructions, see [deployment](docs/DEPLOYMENT.md) and [scripted repair details](docs/development/MOCK_REPAIR_STAGE.md).
 
-## What works today
+## Implementation
 
 | Capability | Implementation |
 | --- | --- |
@@ -54,7 +52,7 @@ Open http://127.0.0.1:5173. Import the bundled repair demo from Projects, choose
 
 ## Workspace
 
-Start a task, follow its recorded execution, inspect source evidence, and review candidate patches against actual test results. The execution-path view represents observed node completions, not the full LangGraph topology.
+The workspace displays executed nodes, source references, test results and patch diffs. It does not display the full LangGraph topology.
 
 [Browser verification and runtime screenshots](https://github.com/ZJY-HSBL/DevGuard-Agent/actions/runs/47339327676) · [Task-first design notes](docs/design/TASK_FIRST.md)
 
