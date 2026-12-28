@@ -8,9 +8,9 @@
 
 </div>
 
-Reforge is a software repair workbench built with LangGraph, FastAPI and Vue. It reads a repository, runs tests in Docker, checks a proposed patch and presents the results for review.
+Reforge reads a local repository, runs tests in Docker and presents a candidate patch with test results for review. The backend is built with FastAPI and LangGraph; the interface uses Vue.
 
-> The current demo uses scripted decisions and a bundled repair fixture. LLM generation and semantic embeddings are not implemented yet.
+> The demo runs a scripted repair against the bundled fixture. LLM-generated patches and semantic embeddings are not implemented.
 
 ## Run from source
 
