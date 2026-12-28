@@ -4,15 +4,13 @@
 
 # Reforge
 
-**Repair with evidence. Verify with tests.**
-
 [English](README.md) · [中文](README_zh.md)
 
 </div>
 
-面向软件缺陷修复的证据驱动智能体工作台，基于 LangGraph、FastAPI 与 Vue，将仓库分析、代码检索、隔离测试、候选补丁和人工审查连接为完整工程流程。
+Reforge 读取本地代码仓库，在 Docker 中执行测试，并展示候选补丁和测试结果供人工审查。后端使用 LangGraph 与 FastAPI，前端使用 Vue。
 
-> **开发预览 · 框架优先。** 当前采用明确标记的 Scripted Provider 与预定义修复补丁；测试与验证真实执行。暂不接入真实 LLM 和语义 Embedding，不宣称真实模型修复成功率或正式发布。
+> 当前为开发预览，使用 Scripted Provider 和预定义补丁，实际执行测试。尚未接入 LLM 生成补丁或语义 Embedding。
 
 ## 快速开始
 
